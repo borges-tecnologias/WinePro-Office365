@@ -10,13 +10,11 @@ Prints:
 
 <img width="3440" height="1440" alt="image" src="https://github.com/user-attachments/assets/a2559c1f-16a5-4332-883f-3f754d5642b5" />
 
-<img width="3440" height="1440" alt="image" src="https://github.com/user-attachments/assets/0908cac3-3d26-47c5-b926-07694c9cae57" />
-
-
-
 <img width="3440" height="1205" alt="Captura de tela de 2026-12-28 06-48-27" src="https://github.com/user-attachments/assets/edf1e0d9-1ac8-4cd0-9be7-24a7baa88458" />
 
 <img width="654" height="319" alt="image" src="https://github.com/user-attachments/assets/7353b8eb-fba6-43a9-bd06-c4dbbed77e95" />
+
+<img width="3440" height="1440" alt="image" src="https://github.com/user-attachments/assets/0908cac3-3d26-47c5-b926-07694c9cae57" />
 
 
 
