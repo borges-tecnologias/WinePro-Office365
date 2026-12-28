@@ -1,27 +1,67 @@
-/* wine-theme-picker: discreet in-window theme switcher for Wine apps.
+/* wine-theme-picker: discreet in-window theme and scale switcher for Wine apps.
  *
- * Each open top-level window gets a small pencil anchored to the
- * top-right corner of its client area (an overlay, so it follows the
- * window when it moves or resizes). Clicking the icon opens a palette
- * of themes; clicking a theme applies it immediately (system colors
- * + ThemeManager + WinRT flags), the same way winecfg / winebottle
- * do. Right-click an icon to exit.
+ * Each open top-level window gets a small three-dot button in its
+ * top-right corner. winex11 docks the button into the program's own X11
+ * window, so both move as one; other drivers fall back to an overlay
+ * that follows the window on a timer. Clicking the button opens a
+ * palette with the themes, applied immediately (system colors +
+ * ThemeManager + WinRT flags), the same way winecfg / winebottle do,
+ * and the DPI, which programs read when they start. A changed DPI is
+ * also printed on stdout, for winebottle. Right-click a button to exit.
  *
  * Built with MinGW (x86_64-w64-mingw32-gcc) by build-deb.sh and
  * installed next to wine as wine-theme-picker.exe. Single instance
  * per bottle (named mutex).
  */
+#define _WIN32_WINNT 0x0a00
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
 
 #define NUM_COLORS 31
-#define BTN_SIZE 20
-#define AA 8            /* pencil supersampling */
-#define EMPTY 0xff00ff  /* not a color of any theme */
+#define AA 4            /* supersampling */
 #define TRACK_MS 150
-#define POP_W 264
-#define ROW_H 34
+#define TITLE_SCANS 10  /* how long to wait for the title bar to be painted */
+#define COLOR_TICKS 5   /* check the background every COLOR_TICKS * TRACK_MS */
+
+/* Sizes at 96 DPI, scaled by S() */
+#define BTN_W 28
+#define BTN_H 22
+#define MARGIN 6
+#define COLS 4
+#define ROWS ((int)(NUM_THEMES + COLS - 1) / COLS)
+#define CELL_W 80
+#define CELL_H 82
+#define PAD 10
+#define DPI_H 46
+#define HINT_H 26
+#define POP_W (2 * PAD + COLS * CELL_W)
+#define POP_H (2 * PAD + ROWS * CELL_H + DPI_H + HINT_H)
+
+#define DPI_MIN 72      /* same limits as winebottle */
+#define DPI_MAX 480
+enum { HIT_NONE = -1, HIT_MINUS = 100, HIT_PLUS };
+
+/* Private interface of winex11, see dlls/winex11.drv/x11drv.h */
+#define X11DRV_ESCAPE 6789
+#define X11DRV_DOCK_OVERLAY 4
+struct x11drv_escape_dock_overlay
+{
+    int code;
+    HWND hwnd;
+    HWND target;
+    int right;
+    int top;
+    int title;
+};
+struct x11drv_escape_title_info
+{
+    int height;
+    int controls;
+    COLORREF color;
+    POINT origin;
+    POINT pos;
+};
 
 /* COLOR_* index order (see SysColorsNames in dlls/uxtheme/system.c). */
 static const WCHAR *color_names[NUM_COLORS] = {
@@ -127,7 +167,15 @@ static const Theme themes[] = {
 typedef struct
 {
     HWND target; /* the app window the icon belongs to */
-    HWND btn;    /* overlay icon window */
+    HWND btn;    /* button window */
+    BOOL docked; /* the X server keeps it in place */
+    POINT pos;   /* where it is docked, from the top right client corner */
+    SIZE frame;  /* offset of the client area, moves the docked button */
+    COLORREF bg; /* color of the program next to the button */
+    BOOL title;  /* docked into the window manager title bar */
+    POINT origin; /* of the title bar, the shadow around it goes away when maximized */
+    int controls; /* width of its window controls */
+    int waited;  /* scans spent waiting for the title bar */
 } Tracked;
 
 static Tracked *g_tracked = NULL;
@@ -136,7 +184,10 @@ static int g_tracked_cap = 0;
 static HWND g_main = NULL; /* hidden message window driving the scan timer */
 static HWND g_popup = NULL;
 
-static void render_button(HWND hwnd, BOOL hot);
+static UINT g_dpi = 96;   /* DPI this process draws at */
+static int g_hot = HIT_NONE; /* popup item under the mouse */
+
+static int S(int v) { return MulDiv(v, g_dpi, 96); }
 
 static COLORREF parse_rgb(const char *s)
 {
@@ -321,39 +372,60 @@ static void refresh_all_windows(void)
 /* Which theme (if any) is currently active, for the check mark. */
 static int current_theme_index(void)
 {
-    HKEY hkey;
-    WCHAR buf[64];
+    WCHAR buf[64], color[64], window[16];
     DWORD sz = sizeof(buf);
-    DWORD active = 0;
+    BOOL active;
+    int i;
 
-    if (RegOpenKeyExW(HKEY_CURRENT_USER,
-            L"Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager", 0,
-            KEY_QUERY_VALUE, &hkey))
+    active = !RegGetValueW(HKEY_CURRENT_USER,
+                 L"Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager",
+                 L"ThemeActive", RRF_RT_REG_SZ, NULL, buf, &sz) && buf[0] == '1';
+    sz = sizeof(color);
+    if (active && RegGetValueW(HKEY_CURRENT_USER,
+                      L"Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager",
+                      L"ColorName", RRF_RT_REG_SZ, NULL, color, &sz))
         return -1;
-    if (!RegQueryValueExW(hkey, L"ThemeActive", 0, NULL, (BYTE *)buf, &sz))
-        active = buf[0] == '1';
     sz = sizeof(buf);
-    if (active && !RegQueryValueExW(hkey, L"ColorName", 0, NULL, (BYTE *)buf, &sz))
-    {
-        if (!lstrcmpiW(buf, L"Blue")) return 0;  /* Aero Claro */
-        if (!lstrcmpiW(buf, L"Black")) return 1; /* Aero Dark */
-    }
-    RegCloseKey(hkey);
-    if (RegOpenKeyExW(HKEY_CURRENT_USER,
-            L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", 0,
-            KEY_QUERY_VALUE, &hkey))
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Colors", L"Window",
+                     RRF_RT_REG_SZ, NULL, buf, &sz))
         return -1;
+    for (i = 0; i < (int)NUM_THEMES; i++)
     {
-        DWORD light = 1, lsz = sizeof(light);
-        if (!RegQueryValueExW(hkey, L"AppsUseLightTheme", 0, NULL,
-                              (BYTE *)&light, &lsz))
-        {
-            RegCloseKey(hkey);
-            return light ? (int)NUM_THEMES - 1 : (int)NUM_THEMES - 2;
-        }
+        if (themes[i].active != active) continue;
+        if (active && !lstrcmpiW(color, themes[i].color)) return i;
+        MultiByteToWideChar(CP_ACP, 0, themes[i].values[5], -1, window, 16);
+        if (!active && !lstrcmpW(buf, window)) return i;
     }
-    RegCloseKey(hkey);
     return -1;
+}
+
+static int current_dpi(void)
+{
+    DWORD dpi, sz = sizeof(dpi);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"LogPixels",
+                     RRF_RT_REG_DWORD, NULL, &dpi, &sz) || !dpi)
+        return 96;
+    return dpi;
+}
+
+/* Next multiple of 10% in that direction. */
+static void step_dpi(int dir)
+{
+    int old = current_dpi(), pct = MulDiv(old, 100, 96), dpi, len;
+    char line[16];
+    DWORD value, written;
+
+    pct = dir > 0 ? (pct / 10 + 1) * 10 : (pct + 9) / 10 * 10 - 10;
+    dpi = MulDiv(pct, 96, 100);
+    if (dpi < DPI_MIN) dpi = DPI_MIN;
+    if (dpi > DPI_MAX) dpi = DPI_MAX;
+    if (dpi == old) return;
+    value = dpi;
+    if (RegSetKeyValueW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"LogPixels",
+                        REG_DWORD, &value, sizeof(value)))
+        return;
+    len = snprintf(line, sizeof(line), "%d\n", dpi);
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), line, len, &written, NULL);
 }
 
 static BOOL is_own_window(HWND hwnd)
@@ -376,39 +448,137 @@ static int find_tracked(HWND target)
     return -1;
 }
 
-/* Anchor the icon to the top-right corner of the target's client
- * area, in screen coordinates. */
-static void place_button_for(HWND btn, HWND target)
+/* Ask winex11 to make the button part of the target's X11 window. */
+static BOOL dock_button(HWND btn, HWND target, POINT pos, BOOL title,
+                        struct x11drv_escape_title_info *info)
 {
-    RECT cr;
-    POINT pt;
+    struct x11drv_escape_dock_overlay escape = { X11DRV_DOCK_OVERLAY, btn, target, pos.x, pos.y, title };
+    HDC hdc = CreateDCW(L"DISPLAY", NULL, NULL, NULL);
+    BOOL ret = ExtEscape(hdc, X11DRV_ESCAPE, sizeof(escape), (const char *)&escape,
+                         sizeof(*info), (char *)info) > 0;
+    DeleteDC(hdc);
+    return ret;
+}
 
-    if (!IsWindow(target) || IsIconic(target))
+static void resize_button(HWND btn, int w, int h)
+{
+    SetWindowPos(btn, 0, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowRgn(btn, CreateRoundRectRgn(0, 0, w + 1, h + 1, h * 10 / BTN_H, h * 10 / BTN_H), FALSE);
+}
+
+/* Put the button beside the controls of the window manager title bar.
+ * Returns FALSE if there is no title bar. */
+static BOOL place_in_title(Tracked *t)
+{
+    struct x11drv_escape_title_info info = { 0 };
+    POINT pos = { 0, 0 };
+    int h;
+
+    if (!dock_button(NULL, t->target, pos, TRUE, &info)) return t->title;
+    if (info.color != t->bg)
     {
-        ShowWindow(btn, SW_HIDE);
+        t->bg = info.color;
+        InvalidateRect(t->btn, NULL, FALSE);
+    }
+    if (!t->title) /* once docked, the button itself would be measured */
+    {
+        if (!info.controls) /* not painted yet */
+        {
+            if (t->waited++ < TITLE_SCANS) return TRUE;
+            info.controls = 120;
+        }
+        t->controls = info.controls;
+        h = min(S(BTN_H), info.height - 10);
+        resize_button(t->btn, MulDiv(h, BTN_W, BTN_H), h);
+    }
+    else if (info.origin.x == t->origin.x && info.origin.y == t->origin.y) return TRUE;
+    t->origin = info.origin;
+    pos.x = t->controls + 8;
+    if (!(t->docked = t->title = dock_button(t->btn, t->target, pos, TRUE, &info))) return FALSE;
+    /* only tells win32 where it is, for the mouse input */
+    SetWindowPos(t->btn, HWND_TOPMOST, info.pos.x, info.pos.y, 0, 0,
+                 SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    return TRUE;
+}
+
+/* Keep the button in the title bar, or without one in the top-right corner
+ * of the target's client area. */
+static void place_button(Tracked *t)
+{
+    RECT cr, wr;
+    POINT pt = { 0, 0 }, pos = { S(MARGIN) + GetSystemMetrics(SM_CXVSCROLL), S(MARGIN) };
+    SIZE frame;
+    struct x11drv_escape_title_info info;
+
+    if (IsIconic(t->target)) /* a docked button is hidden with its window */
+    {
+        if (!t->docked) ShowWindow(t->btn, SW_HIDE);
         return;
     }
-    if (!GetClientRect(target, &cr) ||
-        cr.right - cr.left < BTN_SIZE + 12 || cr.bottom - cr.top < BTN_SIZE + 12)
+    if (place_in_title(t)) return;
+    if (!GetClientRect(t->target, &cr) || !GetWindowRect(t->target, &wr) ||
+        !ClientToScreen(t->target, &pt) ||
+        cr.right < S(BTN_W + 4 * MARGIN) || cr.bottom < S(BTN_H + 2 * MARGIN))
     {
-        ShowWindow(btn, SW_HIDE);
+        /* scan_windows() makes a new one if the window grows again */
+        if (t->docked) DestroyWindow(t->btn);
+        else ShowWindow(t->btn, SW_HIDE);
         return;
     }
-    pt.x = cr.right - BTN_SIZE - 6;
-    pt.y = 6;
-    if (!ClientToScreen(target, &pt))
+    frame.cx = wr.right - pt.x - cr.right;
+    frame.cy = pt.y - wr.top;
+    /* Programs that draw their own title bar (Office) have their buttons
+     * in that corner. There is no way to ask where they end.
+     * shortcut: fixed width, upgrade if a program has a wider bar */
+    if (frame.cy < GetSystemMetrics(SM_CYCAPTION) / 2)
     {
-        ShowWindow(btn, SW_HIDE);
-        return;
+        BOOL main_window = GetWindowLongW(t->target, GWL_STYLE) & WS_MAXIMIZEBOX;
+        pos.x = S(main_window ? 300 : 120);
+        if (main_window) pos.y = S(13); /* centered in the Office title bar */
     }
-    SetWindowPos(btn, HWND_TOPMOST, pt.x, pt.y, BTN_SIZE, BTN_SIZE,
+    if (pos.x > cr.right / 2) pos.x = cr.right / 2;
+
+    if (!t->docked || pos.x != t->pos.x || pos.y != t->pos.y ||
+        frame.cx != t->frame.cx || frame.cy != t->frame.cy)
+    {
+        t->pos = pos;
+        t->frame = frame;
+        t->docked = dock_button(t->btn, t->target, pos, FALSE, &info);
+    }
+    pt.x += cr.right - pos.x - S(BTN_W);
+    pt.y += pos.y;
+    /* The X server moves a docked button, this only tells win32 where it
+     * is, for the mouse input. */
+    if (t->docked && GetWindowRect(t->btn, &wr) && wr.left == pt.x && wr.top == pt.y) return;
+    SetWindowPos(t->btn, HWND_TOPMOST, pt.x, pt.y, S(BTN_W), S(BTN_H),
                  SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+
+/* Programs may not follow the system colors, so blend in with what is
+ * next to the button. */
+static void update_background(Tracked *t)
+{
+    HDC hdc = GetDCEx(t->target, NULL, DCX_CACHE); /* children included */
+    RECT cr;
+    COLORREF c;
+
+    GetClientRect(t->target, &cr);
+    c = GetPixel(hdc, cr.right - t->pos.x - S(BTN_W + 4), t->pos.y + S(BTN_H) / 2);
+    ReleaseDC(t->target, hdc);
+    if (c == CLR_INVALID || c == t->bg) return;
+    t->bg = c;
+    InvalidateRect(t->btn, NULL, FALSE);
 }
 
 static void create_button_for(HWND target)
 {
-    HWND btn;
+    Tracked *t;
+    RECT r;
 
+    /* wait until there is room, instead of creating it on every scan */
+    if (!GetClientRect(target, &r) ||
+        r.right < S(BTN_W + 4 * MARGIN) || r.bottom < S(BTN_H + 2 * MARGIN))
+        return;
     if (g_tracked_count >= g_tracked_cap)
     {
         int ncap = g_tracked_cap ? g_tracked_cap * 2 : 8;
@@ -418,17 +588,20 @@ static void create_button_for(HWND target)
         g_tracked = nt;
         g_tracked_cap = ncap;
     }
-    btn = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
-                          L"WineThemeButton", L"", WS_POPUP,
-                          0, 0, BTN_SIZE, BTN_SIZE, NULL, NULL,
-                          GetModuleHandleW(NULL), NULL);
-    if (!btn)
+    t = &g_tracked[g_tracked_count];
+    memset(t, 0, sizeof(*t));
+    t->target = target;
+    t->bg = GetSysColor(COLOR_WINDOW);
+    t->btn = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                             L"WineThemeButton", L"WineThemeButton", WS_POPUP,
+                             0, 0, S(BTN_W), S(BTN_H), NULL, NULL,
+                             GetModuleHandleW(NULL), NULL);
+    if (!t->btn)
         return;
-    render_button(btn, FALSE);
-    g_tracked[g_tracked_count].target = target;
-    g_tracked[g_tracked_count].btn = btn;
+    resize_button(t->btn, S(BTN_W), S(BTN_H));
     g_tracked_count++;
-    place_button_for(btn, target);
+    place_button(t);
+    if (t->docked) ShowWindow(t->btn, SW_SHOWNA);
 }
 
 static BOOL CALLBACK scan_enum(HWND hwnd, LPARAM lp)
@@ -448,13 +621,14 @@ static BOOL CALLBACK scan_enum(HWND hwnd, LPARAM lp)
     if (find_tracked(hwnd) < 0)
         create_button_for(hwnd);
     else
-        place_button_for(g_tracked[find_tracked(hwnd)].btn, hwnd);
+        place_button(&g_tracked[find_tracked(hwnd)]);
     return TRUE;
 }
 
 static void scan_windows(void)
 {
     static HWND last_active;
+    static unsigned int ticks;
     HWND active = GetForegroundWindow();
     int i;
 
@@ -462,21 +636,24 @@ static void scan_windows(void)
      * icons on the X11 side only. Mapping them again brings them back. */
     if (active != last_active && !is_own_window(active))
         for (i = 0; i < g_tracked_count; i++)
-            ShowWindow(g_tracked[i].btn, SW_HIDE);
+            if (!g_tracked[i].docked) ShowWindow(g_tracked[i].btn, SW_HIDE);
     last_active = active;
 
     EnumWindows(scan_enum, 0);
-    /* Drop icons whose target window is gone. */
+    /* Drop buttons that are gone, or whose target is. */
     for (i = g_tracked_count - 1; i >= 0; i--)
     {
-        if (!IsWindow(g_tracked[i].target))
+        if (!IsWindow(g_tracked[i].target) || !IsWindow(g_tracked[i].btn))
         {
             if (IsWindow(g_tracked[i].btn))
                 DestroyWindow(g_tracked[i].btn);
             g_tracked[i] = g_tracked[g_tracked_count - 1];
             g_tracked_count--;
         }
+        else if (!(ticks % COLOR_TICKS) && !g_tracked[i].title && !IsIconic(g_tracked[i].target))
+            update_background(&g_tracked[i]);
     }
+    ticks++;
 }
 
 static COLORREF mix(COLORREF a, COLORREF b, int pct)
@@ -486,125 +663,191 @@ static COLORREF mix(COLORREF a, COLORREF b, int pct)
                (GetBValue(a) * pct + GetBValue(b) * (100 - pct)) / 100);
 }
 
-/* One slice of the pencil, from "from" to "to" along its axis (tip at
- * 0) and between the offsets lo/hi across it (0 is the axis), in
- * 1/100 pixels. h0/h1 scale the width at each end. */
-static void pencil_slice(HDC hdc, COLORREF color, int from, int to,
-                         int lo, int hi, int h0, int h1)
+static void fill_ellipse(HDC hdc, COLORREF color, int cx, int cy, int r)
 {
-    const int at[4] = { from, from, to, to };
-    const int off[4] = { lo * h0 / 100, hi * h0 / 100, hi * h1 / 100, lo * h1 / 100 };
-    HBRUSH brush = CreateSolidBrush(color);
-    POINT pt[4];
-    int i;
-
-    for (i = 0; i < 4; i++) /* tip bottom left, eraser top right */
-    {
-        pt[i].x = (300 + (at[i] + off[i]) * 71 / 100) * AA / 100;
-        pt[i].y = (BTN_SIZE * 100 - 300 - (at[i] - off[i]) * 71 / 100) * AA / 100;
-    }
-    SelectObject(hdc, brush);
-    SelectObject(hdc, GetStockObject(NULL_PEN));
-    Polygon(hdc, pt, 4);
-    SelectObject(hdc, GetStockObject(WHITE_BRUSH));
-    DeleteObject(brush);
+    SelectObject(hdc, GetStockObject(DC_BRUSH));
+    SetDCBrushColor(hdc, color);
+    Ellipse(hdc, cx - r, cy - r, cx + r + 1, cy + r + 1);
 }
 
-/* Draw the pencil AA times larger, then scale it down into a
- * per-pixel alpha layered window: smooth edges and no box around it.
- * It uses the theme's own colors, faded unless the mouse is over it. */
-static void render_button(HWND hwnd, BOOL hot)
+static void fill_box(HDC hdc, COLORREF color, int l, int t, int r, int b)
 {
-    BITMAPINFO bi = { { sizeof(BITMAPINFOHEADER), BTN_SIZE * AA, -BTN_SIZE * AA, 1, 32, BI_RGB } };
-    COLORREF fg = GetSysColor(COLOR_WINDOWTEXT), bg = GetSysColor(COLOR_WINDOW);
-    BLENDFUNCTION blend = { AC_SRC_OVER, 0, hot ? 255 : 165, AC_SRC_ALPHA };
-    SIZE size = { BTN_SIZE, BTN_SIZE };
-    POINT origin = { 0, 0 };
-    DWORD *big, *small_bits;
-    HBITMAP big_bmp, small_bmp;
-    HDC big_dc = CreateCompatibleDC(NULL), small_dc = CreateCompatibleDC(NULL);
-    HGDIOBJ old_big, old_small;
+    RECT rc = { l, t, r, b };
+    SetDCBrushColor(hdc, color);
+    FillRect(hdc, &rc, GetStockObject(DC_BRUSH));
+}
+
+/* Run "draw" on a bitmap AA times larger and scale it down into hdc. */
+static void draw_smooth(HDC hdc, int w, int h, void (*draw)(HDC, int, int, void *), void *arg)
+{
+    BITMAPINFO bi = { { sizeof(BITMAPINFOHEADER), w * AA, -h * AA, 1, 32, BI_RGB } };
+    HDC big_dc = CreateCompatibleDC(hdc);
+    DWORD *big, *out;
+    HBITMAP bmp = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void **)&big, NULL, 0);
+    HGDIOBJ old;
     int x, y, i, j;
 
-    big_bmp = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void **)&big, NULL, 0);
-    bi.bmiHeader.biWidth = BTN_SIZE;
-    bi.bmiHeader.biHeight = -BTN_SIZE;
-    small_bmp = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void **)&small_bits, NULL, 0);
-    if (!big_bmp || !small_bmp) goto done;
-    old_big = SelectObject(big_dc, big_bmp);
-    old_small = SelectObject(small_dc, small_bmp);
-
-    for (i = 0; i < BTN_SIZE * BTN_SIZE * AA * AA; i++) big[i] = EMPTY;
-    pencil_slice(big_dc, fg,               0,  240, -165, 165,   0,  45); /* lead */
-    pencil_slice(big_dc, mix(fg, bg, 35), 240,  530, -165, 165,  45, 100); /* wood */
-    pencil_slice(big_dc, mix(fg, bg, 90), 530, 1500, -165,   0, 100, 100); /* body, lit side */
-    pencil_slice(big_dc, mix(fg, bg, 65), 530, 1500,    0, 165, 100, 100); /* body, shaded side */
-    pencil_slice(big_dc, mix(fg, bg, 90), 1590, 1880, -165, 165, 100, 100); /* eraser */
-    pencil_slice(big_dc, mix(fg, bg, 90), 1880, 1960, -165, 165, 100, 65);
+    if (!bmp || !(out = malloc(w * h * sizeof(*out)))) goto done;
+    old = SelectObject(big_dc, bmp);
+    SelectObject(big_dc, GetStockObject(NULL_PEN));
+    draw(big_dc, w * AA, h * AA, arg);
     GdiFlush();
-
-    for (y = 0; y < BTN_SIZE; y++)
-        for (x = 0; x < BTN_SIZE; x++)
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++)
         {
-            int r = 0, g = 0, b = 0, n = 0;
+            int r = 0, g = 0, b = 0;
             for (j = 0; j < AA; j++)
                 for (i = 0; i < AA; i++)
                 {
-                    DWORD c = big[(y * AA + j) * BTN_SIZE * AA + x * AA + i] & 0xffffff;
-                    if (c == EMPTY) continue;
+                    DWORD c = big[(y * AA + j) * w * AA + x * AA + i];
                     r += (c >> 16) & 0xff;
                     g += (c >> 8) & 0xff;
                     b += c & 0xff;
-                    n++;
                 }
-            small_bits[y * BTN_SIZE + x] = ((DWORD)(n * 255 / (AA * AA)) << 24) |
-                (r / (AA * AA) << 16) | (g / (AA * AA) << 8) | (b / (AA * AA));
+            out[y * w + x] = (r / (AA * AA) << 16) | (g / (AA * AA) << 8) | (b / (AA * AA));
         }
-    UpdateLayeredWindow(hwnd, NULL, NULL, &size, small_dc, &origin, 0, &blend, ULW_ALPHA);
-    SelectObject(big_dc, old_big);
-    SelectObject(small_dc, old_small);
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;
+    SetDIBitsToDevice(hdc, 0, 0, w, h, 0, 0, 0, h, out, &bi, DIB_RGB_COLORS);
+    free(out);
+    SelectObject(big_dc, old);
 done:
-    DeleteObject(big_bmp);
-    DeleteObject(small_bmp);
+    DeleteObject(bmp);
     DeleteDC(big_dc);
-    DeleteDC(small_dc);
+}
+
+struct button_state { BOOL hot; COLORREF bg; };
+
+/* Three dots over a slightly different background, stronger under the mouse. */
+static void draw_button(HDC hdc, int w, int h, void *arg)
+{
+    const struct button_state *state = arg;
+    COLORREF bg = state->bg;
+    BOOL dark = GetRValue(bg) * 30 + GetGValue(bg) * 59 + GetBValue(bg) * 11 < 128 * 100;
+    COLORREF fg = dark ? RGB(255, 255, 255) : RGB(0, 0, 0);
+    int i;
+
+    fill_box(hdc, mix(fg, bg, state->hot ? 25 : 12), 0, 0, w, h);
+    for (i = -1; i <= 1; i++)
+        fill_ellipse(hdc, mix(fg, bg, state->hot ? 100 : 80), w / 2 + i * w * 6 / BTN_W, h / 2, w * 3 / BTN_W / 2);
+}
+
+#define POP_BG RGB(42, 42, 46)
+#define POP_ACCENT RGB(10, 100, 240)
+
+static void draw_popup_shapes(HDC hdc, int w, int h, void *arg)
+{
+    int i, cur = current_theme_index(), dpi = current_dpi();
+    int y0 = S(PAD + ROWS * CELL_H) * AA;
+
+    (void)arg;
+    fill_box(hdc, POP_BG, 0, 0, w, h);
+    for (i = 0; i < (int)NUM_THEMES; i++)
+    {
+        int cx = S(PAD + i % COLS * CELL_W + CELL_W / 2) * AA;
+        int cy = S(PAD + i / COLS * CELL_H + 26) * AA;
+
+        fill_ellipse(hdc, i == cur ? POP_ACCENT : i == g_hot ? RGB(150, 150, 155) : RGB(85, 85, 90),
+                     cx, cy, i == cur ? S(23) * AA : S(21) * AA);
+        fill_ellipse(hdc, parse_rgb(themes[i].values[5]), cx, cy, S(20) * AA);
+        if (i == cur) /* check mark badge */
+        {
+            POINT p[3] = { { -4, 0 }, { -1, 3 }, { 4, -3 } };
+            HPEN pen = CreatePen(PS_SOLID, S(2) * AA, RGB(255, 255, 255));
+            HGDIOBJ old;
+            int j;
+            cx += S(15) * AA;
+            cy += S(15) * AA;
+            fill_ellipse(hdc, POP_ACCENT, cx, cy, S(9) * AA);
+            for (j = 0; j < 3; j++)
+            {
+                p[j].x = cx + S(p[j].x * 10) * AA / 10;
+                p[j].y = cy + S(p[j].y * 10) * AA / 10;
+            }
+            old = SelectObject(hdc, pen);
+            Polyline(hdc, p, 3);
+            SelectObject(hdc, old);
+            DeleteObject(pen);
+        }
+    }
+    fill_box(hdc, RGB(70, 70, 75), S(PAD) * AA, y0, w - S(PAD) * AA, y0 + AA);
+    for (i = 0; i < 2; i++) /* minus and plus */
+    {
+        int cx = i ? w - S(PAD + CELL_W / 2) * AA : S(PAD + CELL_W / 2) * AA;
+        int cy = y0 + S(DPI_H / 2) * AA, len = S(5) * AA, half = S(2) * AA / 2;
+        COLORREF fg = (i ? dpi >= DPI_MAX : dpi <= DPI_MIN) ? RGB(95, 95, 100) : RGB(235, 235, 235);
+
+        fill_ellipse(hdc, fg, cx, cy, S(12) * AA);
+        fill_ellipse(hdc, g_hot == HIT_MINUS + i ? RGB(80, 80, 86) : POP_BG, cx, cy, S(12) * AA - half);
+        fill_box(hdc, fg, cx - len, cy - half / 2, cx + len, cy + half - half / 2);
+        if (i) fill_box(hdc, fg, cx - half / 2, cy - len, cx + half - half / 2, cy + len);
+    }
+}
+
+static HFONT popup_font(int size, int weight)
+{
+    NONCLIENTMETRICSW ncm = { sizeof(ncm) };
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);
+    ncm.lfMessageFont.lfHeight = -S(size);
+    ncm.lfMessageFont.lfWeight = weight;
+    return CreateFontIndirectW(&ncm.lfMessageFont);
 }
 
 static void paint_popup(HDC hdc)
 {
-    int i, cur = current_theme_index();
-    HBRUSH bg = CreateSolidBrush(RGB(42, 42, 46));
-    HFONT font = CreateFontW(16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-                             DEFAULT_CHARSET, 0, 0, 0, 0, L"Tahoma");
-    HBRUSH oldb;
-    HFONT oldf;
-    RECT r = { 0, 0, POP_W, (int)NUM_THEMES * ROW_H };
+    HFONT small_font = popup_font(11, FW_NORMAL), font = popup_font(15, FW_SEMIBOLD);
+    HGDIOBJ old = SelectObject(hdc, small_font);
+    int i, y = PAD + ROWS * CELL_H;
+    WCHAR buf[16];
+    RECT r;
 
-    oldb = SelectObject(hdc, bg);
-    FillRect(hdc, &r, bg);
-    SelectObject(hdc, GetStockObject(BLACK_PEN));
-    oldf = SelectObject(hdc, font);
+    draw_smooth(hdc, S(POP_W), S(POP_H), draw_popup_shapes, NULL);
     SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, RGB(225, 225, 225));
     for (i = 0; i < (int)NUM_THEMES; i++)
     {
-        HBRUSH sw = CreateSolidBrush(parse_rgb(themes[i].values[5])); /* Window */
-        RECT sr = { 10, i * ROW_H + 6, 34, i * ROW_H + ROW_H - 6 };
-        RECT tr = { 42, i * ROW_H + 6, POP_W - 10, i * ROW_H + ROW_H - 6 };
-        SetTextColor(hdc, i == cur ? RGB(216, 180, 90) : RGB(235, 235, 235));
-        FillRect(hdc, &sr, sw);
-        DrawTextW(hdc, themes[i].name, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        DeleteObject(sw);
+        SetRect(&r, S(PAD + i % COLS * CELL_W), S(PAD + i / COLS * CELL_H + 53),
+                S(PAD + (i % COLS + 1) * CELL_W), S(PAD + (i / COLS + 1) * CELL_H));
+        DrawTextW(hdc, themes[i].name, -1, &r, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
     }
-    SelectObject(hdc, oldf);
-    SelectObject(hdc, oldb);
-    DeleteObject(bg);
+    SetTextColor(hdc, RGB(170, 170, 175));
+    SetRect(&r, 0, S(y + DPI_H), S(POP_W), S(y + DPI_H + HINT_H));
+    DrawTextW(hdc, L"A escala vale para os programas abertos depois", -1, &r,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    SelectObject(hdc, font);
+    SetTextColor(hdc, RGB(235, 235, 235));
+    wsprintfW(buf, L"%d%%", MulDiv(current_dpi(), 100, 96));
+    SetRect(&r, 0, S(y), S(POP_W), S(y + DPI_H));
+    DrawTextW(hdc, buf, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    SelectObject(hdc, old);
+    DeleteObject(small_font);
     DeleteObject(font);
+}
+
+static int popup_hit(LPARAM l)
+{
+    int x = MulDiv((short)LOWORD(l), 96, g_dpi) - PAD, y = MulDiv((short)HIWORD(l), 96, g_dpi) - PAD;
+    int i;
+
+    if (x < 0 || y < 0 || x >= COLS * CELL_W) return HIT_NONE;
+    if (y < ROWS * CELL_H)
+    {
+        i = y / CELL_H * COLS + x / CELL_W;
+        return i < (int)NUM_THEMES ? i : HIT_NONE;
+    }
+    if (y >= ROWS * CELL_H + DPI_H) return HIT_NONE;
+    if (x < CELL_W) return HIT_MINUS;
+    return x >= (COLS - 1) * CELL_W ? HIT_PLUS : HIT_NONE;
 }
 
 static LRESULT CALLBACK PopupProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l)
 {
+    int hit;
+
     switch (msg)
     {
+    case WM_ERASEBKGND:
+        return 1;
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC hdc = BeginPaint(hwnd, &ps);
@@ -612,15 +855,30 @@ static LRESULT CALLBACK PopupProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l)
         EndPaint(hwnd, &ps);
         return 0;
     }
-    case WM_LBUTTONUP: {
-        int row = HIWORD(l) / ROW_H;
-        if (row >= 0 && row < (int)NUM_THEMES)
+    case WM_MOUSEMOVE: {
+        TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
+        TrackMouseEvent(&tme);
+        hit = popup_hit(l);
+        if (hit != g_hot)
         {
-            apply_theme(&themes[row]);
-            DestroyWindow(hwnd);
+            g_hot = hit;
+            InvalidateRect(hwnd, NULL, FALSE);
         }
         return 0;
     }
+    case WM_MOUSELEAVE:
+        g_hot = HIT_NONE;
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    case WM_LBUTTONUP:
+        hit = popup_hit(l);
+        if (hit == HIT_MINUS || hit == HIT_PLUS) step_dpi(hit == HIT_PLUS ? 1 : -1);
+        else if (hit != HIT_NONE) apply_theme(&themes[hit]);
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    case WM_KEYDOWN:
+        if (w == VK_ESCAPE) DestroyWindow(hwnd);
+        return 0;
     case WM_KILLFOCUS:
         if (g_popup == hwnd) DestroyWindow(hwnd);
         return 0;
@@ -631,36 +889,38 @@ static LRESULT CALLBACK PopupProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l)
     return DefWindowProcW(hwnd, msg, w, l);
 }
 
-static void toggle_popup(HWND anchor)
+static void toggle_popup(HWND btn)
 {
     RECT rb;
-    int sx, sy, x, y, h;
+    int i, x, y, w = S(POP_W), h = S(POP_H);
+    MONITORINFO mi = { sizeof(mi) };
 
     if (g_popup)
     {
         DestroyWindow(g_popup);
         return;
     }
-    GetWindowRect(anchor, &rb);
-    sx = GetSystemMetrics(SM_CXSCREEN);
-    sy = GetSystemMetrics(SM_CYSCREEN);
-    h = (int)NUM_THEMES * ROW_H;
-    x = rb.right - POP_W;
-    if (x < 4) x = 4;
-    if (x + POP_W > sx - 4) x = sx - POP_W - 4;
-    y = rb.bottom + 4;
-    if (y + h > sy - 4)
-        y = rb.top - h - 4;
-    if (y < 4) y = 4;
+    for (i = 0; i < g_tracked_count && g_tracked[i].btn != btn; i++) ;
+    if (i == g_tracked_count) return;
+    GetWindowRect(btn, &rb);
+    GetMonitorInfoW(MonitorFromWindow(g_tracked[i].target, MONITOR_DEFAULTTONEAREST), &mi);
+
+    x = rb.right - w;
+    y = rb.bottom + S(4);
+    if (x + w > mi.rcMonitor.right) x = mi.rcMonitor.right - w;
+    if (x < mi.rcMonitor.left) x = mi.rcMonitor.left;
+    if (y + h > mi.rcMonitor.bottom) y = mi.rcMonitor.bottom - h;
+    if (y < mi.rcMonitor.top) y = mi.rcMonitor.top;
+    g_hot = HIT_NONE;
     g_popup = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"WineThemePopup",
-                              L"", WS_POPUP | WS_BORDER, x, y, POP_W,
-                              h, anchor, NULL,
+                              L"WineThemePopup", WS_POPUP, x, y, w, h, NULL, NULL,
                               GetModuleHandleW(NULL), NULL);
     if (g_popup)
     {
+        SetWindowRgn(g_popup, CreateRoundRectRgn(0, 0, w + 1, h + 1, S(16), S(16)), FALSE);
         ShowWindow(g_popup, SW_SHOW);
+        SetForegroundWindow(g_popup);
         SetFocus(g_popup);
-        InvalidateRect(g_popup, NULL, TRUE);
     }
 }
 
@@ -688,19 +948,43 @@ static LRESULT CALLBACK ButtonProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l)
         if (GetWindowLongPtrW(hwnd, GWLP_USERDATA)) return 0; /* already hot */
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, TRUE);
         TrackMouseEvent(&tme);
-        render_button(hwnd, TRUE);
+        InvalidateRect(hwnd, NULL, FALSE);
         return 0;
     }
     case WM_MOUSELEAVE:
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, FALSE);
-        render_button(hwnd, FALSE);
+        InvalidateRect(hwnd, NULL, FALSE);
         return 0;
-    case WM_SYSCOLORCHANGE:
-    case WM_THEMECHANGED:
-        render_button(hwnd, GetWindowLongPtrW(hwnd, GWLP_USERDATA) != 0);
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        struct button_state state = { GetWindowLongPtrW(hwnd, GWLP_USERDATA) != 0, GetSysColor(COLOR_WINDOW) };
+        RECT rc;
+        int i;
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        for (i = 0; i < g_tracked_count; i++)
+            if (g_tracked[i].btn == hwnd) state.bg = g_tracked[i].bg;
+        GetClientRect(hwnd, &rc);
+        draw_smooth(hdc, rc.right, rc.bottom, draw_button, &state);
+        EndPaint(hwnd, &ps);
         return 0;
-    case WM_LBUTTONUP:
+    }
+    case WM_MOUSEACTIVATE: /* the program keeps the focus */
+        return MA_NOACTIVATE;
+    case WM_LBUTTONUP: {
+        int i;
+        /* The window manager is about to activate an inactive program, which
+         * would close the popup. Open it afterwards. */
+        for (i = 0; i < g_tracked_count; i++)
+            if (g_tracked[i].btn == hwnd && !g_popup && GetForegroundWindow() != g_tracked[i].target)
+                return SetTimer(hwnd, 1, 300, NULL), 0;
         toggle_popup(hwnd);
+        return 0;
+    }
+    case WM_TIMER:
+        KillTimer(hwnd, 1);
+        if (!g_popup) toggle_popup(hwnd);
         return 0;
     case WM_RBUTTONUP:
         PostQuitMessage(0);
@@ -720,6 +1004,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR cmd, int show)
     mutex = CreateMutexW(NULL, TRUE, L"WineThemePicker");
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS)
         return 0;
+
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
+    g_dpi = GetDpiForSystem();
 
     memset(&wc, 0, sizeof(wc));
     wc.lpfnWndProc = ButtonProc;

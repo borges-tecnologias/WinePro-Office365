@@ -14,7 +14,7 @@ O histórico por versão está no `CHANGELOG.md`.
             │ WINEPREFIX, WINEDEBUG…   └─ prefix/       prefixo do Wine
             ▼
  /opt/wine-1.0/bin/wine  ── inicia ──► programa do Windows
-            │                          wine-theme-picker.exe (lápis de temas)
+            │                          wine-theme-picker.exe (temas e escala)
             ▼
  DLLs do Wine (dlls/) ─► win32u + drivers ─► X11/Wayland, OpenGL/Vulkan
 ```
@@ -41,7 +41,7 @@ O histórico por versão está no `CHANGELOG.md`.
 |---|---|
 | `winebottle` | cria, configura e executa garrafas; `set_theme()`, `apply_preset()`, `bottle_env()`, `cmd_doctor()` |
 | `winebottle-gui` | aplicativo GTK 4 / libadwaita (Python) |
-| `wine-theme-picker.c` | lápis em cada janela que abre a paleta de temas; compilado pelo `build-deb.sh` |
+| `wine-theme-picker.c` | botão de três pontinhos em cada janela, com os temas e a escala; o `winex11` o prende à janela do programa (`X11DRV_DOCK_OVERLAY`); imprime o DPI novo, que o `winebottle` grava no `bottle.conf`; compilado pelo `build-deb.sh` |
 | `build-deb.sh` | instala numa pasta temporária, remove símbolos e gera o `.deb` |
 | `ntsync.conf` | carrega o módulo `ntsync` na inicialização |
 
@@ -61,6 +61,7 @@ grava uma paleta cinza em `Control Panel\Colors`, com cópia no `ThemeManager`, 
 | `comctl32`, `comctl32_v6` | controles atualizam as cores guardadas em `WM_THEMECHANGED` |
 | `aero.msstyles` | cor `Black` (Aero Dark) e imagens `black_*.bmp`, geradas por `make_black.py` |
 | `programs/winecfg` | 11 temas na página de aparência |
+| `winex11.drv` | `dock_overlay_window()` põe o botão de temas na barra de título do gerenciador de janelas (`get_title_bar()`) ou, sem ela, dentro da janela X do programa, com gravidade no canto; `get_subwindow_mode()` impede o programa de desenhar sobre ele |
 
 ### Microsoft 365 / Office
 

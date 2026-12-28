@@ -1,6 +1,6 @@
 # WinePro-Office365
 
-**Wine 1.0 (1.0-build-023)**
+**Wine 1.0 (1.0-build-025)**
 
 Uma distribuição pronta para uso do **Wine 12.0-rc2**, com um gerenciador de
 garrafas (*bottles*) no estilo do CrossOver: cada aplicativo do Windows pode
@@ -39,7 +39,7 @@ menu, backup e diagnóstico do sistema.
 
 <img width="826" height="852" alt="Ferramentas, opções avançadas e gerenciamento da garrafa" src="https://github.com/user-attachments/assets/1bfebf64-8ad9-4d47-b083-0e8ef4b052b9" />
 
-### Escolha do tema, no lápis no canto de cada janela
+### Escolha do tema, no canto de cada janela
 
 <img width="418" height="441" alt="Menu com os onze temas, aberto pelo lápis no canto da janela" src="https://github.com/user-attachments/assets/fbcdd6aa-1b78-416d-b731-fbf02f5a1451" />
 
@@ -60,7 +60,7 @@ menu, backup e diagnóstico do sistema.
 Baixe o `.deb` em [Releases](https://github.com/borges-tecnologias/WinePro-Office365/releases) (Ubuntu 26.04, 64 bits) e instale:
 
 ```sh
-sudo apt install ./wine.1.0-build-023_Office_365_amd64.deb
+sudo apt install ./wine.1.0-build-025_Office_365_amd64.deb
 ```
 
 O pacote instala:
@@ -166,8 +166,10 @@ claro (tema Aero): `winebottle set NOME theme light`, ou desligue **Tema
 escuro (cinza)** no aplicativo. O seletor WinRT theme do *Configuração do
 Wine* também aplica as mesmas paletas, nos dois sentidos.
 
-Com um programa aberto, clique no **lápis** no canto superior direito da janela
-para trocar o tema na hora, sem reabrir. O clique direito encerra o lápis.
+Com um programa aberto, clique nos **três pontinhos** na barra de título,
+ao lado dos botões da janela, para trocar o tema na hora, sem reabrir. Os botões **−** e **+** mudam a
+escala (DPI) de 10% em 10%, e ela vale para os programas abertos depois. O clique
+direito encerra o botão.
 
 ## Desempenho
 
@@ -245,7 +247,8 @@ Os arquivos próprios desta distribuição ficam em `tools/bottles/`:
 | `winebottle-gui` | aplicativo GTK 4 / libadwaita (Python); chama o `winebottle` |
 | `icons/org.winebottle.Manager.svg` | ícone do aplicativo |
 | `*.desktop` | entradas do menu e associação de arquivos `.exe`/`.msi` |
-| `wine-theme-picker.c` | lápis de temas nas janelas dos programas |
+| `wine-theme-picker.c` | botão de três pontinhos (temas e escala) nas janelas dos programas |
+| `test-theme-picker.sh` | confere que o botão fica preso à janela ao mover e redimensionar |
 | `build-deb.sh` | gera o pacote `.deb` a partir da árvore compilada |
 
 O aplicativo precisa de `python3-gi`, `gir1.2-gtk-4.0` e `gir1.2-adw-1` (libadwaita 1.7 ou mais novo).

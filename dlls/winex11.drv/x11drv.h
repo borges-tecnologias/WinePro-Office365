@@ -347,6 +347,7 @@ enum x11drv_escape_codes
     X11DRV_GET_DRAWABLE,     /* get current drawable for a DC */
     X11DRV_START_EXPOSURES,  /* start graphics exposures */
     X11DRV_END_EXPOSURES,    /* end graphics exposures */
+    X11DRV_DOCK_OVERLAY,     /* dock a window into the top right corner of another one */
 };
 
 struct x11drv_escape_set_drawable
@@ -365,6 +366,25 @@ struct x11drv_escape_get_drawable
     RECT                     dc_rect;      /* DC rectangle relative to drawable */
 };
 
+struct x11drv_escape_dock_overlay
+{
+    enum x11drv_escape_codes code;         /* escape code (X11DRV_DOCK_OVERLAY) */
+    HWND                     hwnd;         /* window to dock, owned by the current thread, 0 to query the title bar */
+    HWND                     target;       /* toplevel window to dock it into */
+    int                      right;        /* distance from the right of the target client area */
+    int                      top;          /* distance from the top of the target client area */
+    int                      title;        /* dock into the window manager title bar instead, vertically centered */
+};
+
+struct x11drv_escape_title_info
+{
+    int                      height;       /* height of the window manager title bar, 0 if there is none */
+    int                      controls;     /* width used by the window controls on the right, 0 if not painted yet */
+    COLORREF                 color;        /* background color */
+    POINT                    origin;       /* position of the title bar in the frame, which may have a shadow */
+    POINT                    pos;          /* screen position of the docked window */
+};
+
 struct x11drv_client_surface
 {
     struct client_surface client;
@@ -374,6 +394,7 @@ struct x11drv_client_surface
 
     HDC hdc_src;
     HDC hdc_dst;
+    int hdc_dst_mode; /* subwindow mode of hdc_dst */
 };
 
 extern struct x11drv_client_surface *impl_from_client_surface( struct client_surface *client );
@@ -529,6 +550,7 @@ enum x11drv_atoms
     XATOM__NET_ACTIVE_WINDOW,
     XATOM__NET_STARTUP_INFO_BEGIN,
     XATOM__NET_STARTUP_INFO,
+    XATOM__NET_FRAME_EXTENTS,
     XATOM__NET_SUPPORTED,
     XATOM__NET_SYSTEM_TRAY_OPCODE,
     XATOM__NET_SYSTEM_TRAY_S0,
@@ -635,7 +657,8 @@ enum x11drv_window_messages
     WM_X11DRV_UPDATE_CLIPBOARD = WM_WINE_FIRST_DRIVER_MSG,
     WM_X11DRV_SET_WIN_REGION,
     WM_X11DRV_DELETE_TAB,
-    WM_X11DRV_ADD_TAB
+    WM_X11DRV_ADD_TAB,
+    WM_X11DRV_SET_OVERLAY
 };
 
 /* _NET_WM_STATE properties that we keep track of */
@@ -743,6 +766,10 @@ extern void window_set_user_time( struct x11drv_win_data *data, Time time, BOOL 
 extern void window_clear_padding( struct x11drv_win_data *data );
 extern UINT get_window_net_wm_state( Display *display, Window window );
 extern void make_window_embedded( struct x11drv_win_data *data );
+struct x11drv_escape_dock_overlay;
+struct x11drv_escape_title_info;
+extern BOOL dock_overlay_window( const struct x11drv_escape_dock_overlay *params, struct x11drv_escape_title_info *info );
+extern int get_subwindow_mode( Window window );
 extern Window create_client_window( HWND hwnd, RECT client_rect, const XVisualInfo *visual, Colormap colormap );
 extern void detach_client_window( struct x11drv_win_data *data, Window client_window );
 extern void attach_client_window( struct x11drv_win_data *data, Window client_window );

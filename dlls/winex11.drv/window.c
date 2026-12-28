@@ -94,6 +94,11 @@ BOOL clipping_cursor = FALSE;
 /* X context to associate a hwnd to an X window */
 XContext winContext = 0;
 
+/* X context to associate an overlay window to the whole window it is docked into */
+static XContext overlay_context = 0;
+
+static void set_overlay_window( struct x11drv_win_data *data, Window overlay );
+
 /* X context to associate a struct x11drv_win_data to an hwnd */
 static XContext win_data_context = 0;
 static XContext host_window_context = 0;
@@ -617,7 +622,7 @@ static void sync_window_region( struct x11drv_win_data *data, HRGN win_region )
     HRGN hrgn = win_region;
 
     if (!data->whole_window) return;
-    if (client_side_graphics) return; /* use surface shape instead */
+    if (client_side_graphics && !data->embedded) return; /* use surface shape instead */
     data->shaped = FALSE;
 
     if (hrgn == (HRGN)1)  /* hack: win_region == 1 means retrieve region from server */
@@ -2359,6 +2364,8 @@ void attach_client_window( struct x11drv_win_data *data, Window client_window )
         client_window_events_enable( data, client_window );
         XReparentWindow( gdi_display, client_window, data->whole_window, data->rects.client.left - data->rects.visible.left,
                          data->rects.client.top - data->rects.visible.top );
+        /* keep overlays visible */
+        if (get_subwindow_mode( data->whole_window ) == ClipByChildren) XLowerWindow( gdi_display, client_window );
     }
 
     data->client_window = client_window;
@@ -2525,6 +2532,7 @@ static void destroy_whole_window( struct x11drv_win_data *data, BOOL already_des
         if (!already_destroyed) detach_client_window( data, data->client_window );
         else if (data->client_window) client_window_events_disable( data, data->client_window );
         XDeleteContext( data->display, data->whole_window, winContext );
+        XDeleteContext( gdi_display, data->whole_window, overlay_context );
         if (!already_destroyed)
         {
             XSync( gdi_display, False ); /* make sure XReparentWindow requests have completed before destroying whole_window */
@@ -2989,6 +2997,197 @@ static void get_systray_visual_info( Display *display, Window systray_window, XV
 
 
 /***********************************************************************
+ *              get_subwindow_mode
+ *
+ * Windows with an overlay docked into them must not be drawn over it.
+ */
+int get_subwindow_mode( Window window )
+{
+    XPointer overlay;
+    return XFindContext( gdi_display, window, overlay_context, &overlay ) ? IncludeInferiors : ClipByChildren;
+}
+
+
+/***********************************************************************
+ *              set_overlay_window
+ *
+ * Start clipping an overlay that another process docked into our window.
+ */
+static void set_overlay_window( struct x11drv_win_data *data, Window overlay )
+{
+    TRACE( "window %p/%lx, overlay %lx\n", data->hwnd, data->whole_window, overlay );
+
+    XSaveContext( gdi_display, data->whole_window, overlay_context, (char *)overlay );
+    /* the overlay may be gone already, gdi_display ignores the errors */
+    if (data->client_window) XLowerWindow( gdi_display, data->client_window );
+    XClearArea( gdi_display, overlay, 0, 0, 0, 0, True ); /* we may have painted over it */
+    XFlush( gdi_display );
+}
+
+
+static int dock_overlay_error( Display *display, XErrorEvent *event, void *arg )
+{
+    return event->error_code == BadWindow || event->error_code == BadDrawable || event->error_code == BadMatch;
+}
+
+/***********************************************************************
+ *              get_title_bar
+ *
+ * Find the title bar the window manager made for a window. Returns the frame
+ * window and the title bar rectangle in it.
+ */
+static Window get_title_bar( Display *display, Window window, RECT *rect )
+{
+    unsigned int width, height, border, depth, nchildren;
+    unsigned long count, remaining, *extents = NULL;
+    int x, y, format, title = 0;
+    Window root, frame, *children;
+    Atom type;
+
+    if (!XQueryTree( display, window, &root, &frame, &children, &nchildren )) return 0;
+    if (children) XFree( children );
+    if (frame == root || !XGetGeometry( display, window, &root, &x, &y, &width, &height, &border, &depth )) return 0;
+    if (!XGetWindowProperty( display, window, x11drv_atom(_NET_FRAME_EXTENTS), 0, 4, False, XA_CARDINAL,
+                             &type, &format, &count, &remaining, (unsigned char **)&extents ))
+    {
+        if (type == XA_CARDINAL && format == 32 && count == 4) title = extents[2]; /* left, right, top, bottom */
+        if (extents) XFree( extents );
+    }
+    SetRect( rect, x, y - title, x + width, y );
+    return title >= 16 ? frame : 0;
+}
+
+
+/***********************************************************************
+ *              get_title_info
+ *
+ * Title bars are drawn by the window manager, so look at the pixels to
+ * find where its controls are.
+ */
+static void get_title_info( Display *display, Window frame, const RECT *rect, HWND target,
+                            struct x11drv_escape_title_info *info )
+{
+    UINT style = NtUserGetWindowLongW( target, GWL_STYLE );
+    int width = 16, x, dist, last = -1;
+    unsigned long bg, pixel;
+    XImage *image;
+
+    if (style & WS_SYSMENU)
+    {
+        width += 40;
+        if (style & WS_MINIMIZEBOX) width += 40;
+        if (style & WS_MAXIMIZEBOX) width += 40;
+    }
+    width = min( width, (rect->right - rect->left) / 2 );
+    if (width < 1 || !(image = XGetImage( display, frame, rect->right - width, (rect->top + rect->bottom) / 2,
+                                          width, 1, AllPlanes, ZPixmap ))) return;
+    info->height = rect->bottom - rect->top;
+    info->origin.x = rect->left;
+    info->origin.y = rect->top;
+    bg = XGetPixel( image, width - 4 > 0 ? width - 4 : 0, 0 );
+    if (image->red_mask == 0xff0000 && image->blue_mask == 0xff)
+        info->color = RGB( bg >> 16, bg >> 8, bg );
+    for (x = 0; x < width - 4; x++)
+    {
+        pixel = XGetPixel( image, x, 0 );
+        dist = max( abs( (int)(pixel & 0xff) - (int)(bg & 0xff) ),
+                    max( abs( (int)((pixel >> 8) & 0xff) - (int)((bg >> 8) & 0xff) ),
+                         abs( (int)((pixel >> 16) & 0xff) - (int)((bg >> 16) & 0xff) )));
+        if (dist <= 10) continue;
+        last = width - x;
+        break;
+    }
+    if (last > 0) info->controls = last;
+    else if (!(style & WS_SYSMENU)) info->controls = 8;
+    XDestroyImage( image );
+}
+
+
+/***********************************************************************
+ *              dock_overlay_window
+ *
+ * Make a window an X11 child of a toplevel window, usually from another
+ * process, or of its window manager frame, so that the X server keeps it
+ * in the top right corner.
+ */
+BOOL dock_overlay_window( const struct x11drv_escape_dock_overlay *params, struct x11drv_escape_title_info *info )
+{
+    /* override redirect, or the window manager would get to decide whether to map it */
+    XSetWindowAttributes attr = {.win_gravity = NorthEastGravity, .override_redirect = True};
+    HWND hwnd = params->hwnd, target = params->target;
+    Display *display = thread_init_display();
+    unsigned int width, height, border, depth;
+    RECT client = {0}, visible = {0}, title;
+    struct x11drv_win_data *data;
+    Window parent, window, root, child, frame;
+    int x, y, cx, cy;
+
+    if (!(parent = (Window)NtUserGetProp( target, whole_window_prop )) || parent == root_window) return FALSE;
+
+    if (!hwnd)
+    {
+        X11DRV_expect_error( display, dock_overlay_error, NULL );
+        if ((frame = get_title_bar( display, parent, &title ))) get_title_info( display, frame, &title, target, info );
+        XSync( display, False );
+        if (X11DRV_check_error()) info->height = 0;
+        return info->height > 0;
+    }
+
+    SERVER_START_REQ( get_window_rectangles )
+    {
+        req->handle = wine_server_user_handle( target );
+        req->relative = COORDS_SCREEN;
+        if (!wine_server_call( req ))
+        {
+            client = wine_server_get_rect( reply->client );
+            visible = wine_server_get_rect( reply->visible );
+        }
+    }
+    SERVER_END_REQ;
+    if (IsRectEmpty( &client )) return FALSE;
+
+    if (!(data = get_win_data( hwnd ))) return FALSE;
+    if (!(window = data->whole_window) || data->display != display)
+    {
+        release_win_data( data );
+        return FALSE;
+    }
+    if (!data->embedded)
+    {
+        make_window_embedded( data );
+        sync_window_region( data, (HRGN)1 );
+    }
+    cx = data->rects.visible.right - data->rects.visible.left;
+    cy = data->rects.visible.bottom - data->rects.visible.top;
+    release_win_data( data );
+
+    X11DRV_expect_error( display, dock_overlay_error, NULL );
+    frame = params->title ? get_title_bar( display, parent, &title ) : 0;
+    if (frame)
+    {
+        x = title.right - params->right - cx;
+        y = (title.top + title.bottom - cy) / 2;
+    }
+    else if (XGetGeometry( display, parent, &root, &x, &y, &width, &height, &border, &depth ))
+    {
+        x = (int)width - (visible.right - client.right) - params->right - cx;
+        y = client.top - visible.top + params->top;
+    }
+    XChangeWindowAttributes( display, window, CWWinGravity | CWOverrideRedirect, &attr );
+    XReparentWindow( display, window, frame ? frame : parent, x, y );
+    XMapRaised( display, window );
+    if (XTranslateCoordinates( display, window, root_window, 0, 0, &x, &y, &child ))
+        info->pos = root_to_virtual_screen( x, y );
+    XSync( display, False );
+    if (X11DRV_check_error()) return FALSE;
+
+    TRACE( "window %p/%lx docked into %p/%lx frame %lx\n", hwnd, window, target, parent, frame );
+    if (!frame) send_notify_message( target, WM_X11DRV_SET_OVERLAY, window, 0 );
+    return !params->title || frame;
+}
+
+
+/***********************************************************************
  *              SystrayDockInsert   (X11DRV.@)
  */
 BOOL X11DRV_SystrayDockInsert( HWND hwnd, UINT cx, UINT cy, void *icon )
@@ -3075,6 +3274,7 @@ void X11DRV_GetDC( HDC hdc, HWND hwnd, HWND top, const RECT *win_rect,
     {
         escape.drawable = data->whole_window;
         escape.visual = data->vis;
+        escape.mode = get_subwindow_mode( data->whole_window );
 
         if ((offset = data->rects.window.left - data->rects.visible.left) > 0)
             OffsetRect( &escape.dc_rect, offset, 0 );
@@ -3102,6 +3302,7 @@ void X11DRV_GetDC( HDC hdc, HWND hwnd, HWND top, const RECT *win_rect,
 void X11DRV_ReleaseDC( HWND hwnd, HDC hdc )
 {
     struct x11drv_escape_set_drawable escape;
+    struct x11drv_win_data *data;
 
     escape.code = X11DRV_SET_DRAWABLE;
     escape.drawable = root_window;
@@ -3109,6 +3310,13 @@ void X11DRV_ReleaseDC( HWND hwnd, HDC hdc )
     escape.dc_rect = NtUserGetVirtualScreenRect( MDT_DEFAULT );
     OffsetRect( &escape.dc_rect, -2 * escape.dc_rect.left, -2 * escape.dc_rect.top );
     NtGdiExtEscape( hdc, NULL, 0, X11DRV_ESCAPE, sizeof(escape), (LPSTR)&escape, 0, NULL );
+
+    /* embedded windows are drawn to directly, don't wait for the next event to show it */
+    if ((data = get_win_data( hwnd )))
+    {
+        if (data->embedded) XFlush( gdi_display );
+        release_win_data( data );
+    }
 }
 
 
@@ -3591,6 +3799,13 @@ LRESULT X11DRV_WindowMessage( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
     case WM_X11DRV_ADD_TAB:
         taskbar_add_tab( hwnd );
         return 0;
+    case WM_X11DRV_SET_OVERLAY:
+        if ((data = get_win_data( hwnd )))
+        {
+            if (data->whole_window) set_overlay_window( data, wp );
+            release_win_data( data );
+        }
+        return 0;
     default:
         FIXME( "got window msg %x hwnd %p wp %lx lp %lx\n", msg, hwnd, (long)wp, lp );
         return 0;
@@ -3760,6 +3975,7 @@ void init_win_context(void)
     init_recursive_mutex( &win_data_mutex );
 
     winContext = XUniqueContext();
+    overlay_context = XUniqueContext();
     win_data_context = XUniqueContext();
     host_window_context = XUniqueContext();
     cursor_context = XUniqueContext();

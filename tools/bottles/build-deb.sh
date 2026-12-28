@@ -9,7 +9,7 @@ OUT_DIR="$(readlink -f "${2:?usage: build-deb.sh BUILD_DIR OUTPUT_DIR}")"
 HERE="$(dirname "$(readlink -f "$0")")"
 PREFIX=/opt/wine-1.0
 PKG=wine-1.0
-VERSION=1.0-build-023
+VERSION=1.0-build-025
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
@@ -31,14 +31,14 @@ done
 install -Dm755 "$HERE/winebottle" "$STAGE$PREFIX/bin/winebottle"
 install -Dm755 "$HERE/winebottle-gui" "$STAGE$PREFIX/bin/winebottle-gui"
 
-# In-window theme switcher (small icon in each window's top-right
+# In-window theme switcher (three-dot button in each window's top-right
 # corner + palette) for Wine apps.
 # Compiled at packaging time; skipped with a warning when MinGW is absent
 # (winebottle tolerates a missing picker).
 if command -v x86_64-w64-mingw32-gcc >/dev/null; then
     x86_64-w64-mingw32-gcc -O2 -mwindows -municode -DUNICODE -D_UNICODE \
         -o "$STAGE$PREFIX/bin/wine-theme-picker.exe" "$HERE/wine-theme-picker.c" \
-        -luser32 -lgdi32
+        -luser32 -lgdi32 -ladvapi32
 else
     echo "warning: x86_64-w64-mingw32-gcc not found; wine-theme-picker.exe skipped" >&2
 fi

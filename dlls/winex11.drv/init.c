@@ -387,9 +387,11 @@ static void X11DRV_client_surface_present( struct client_surface *client, HDC hd
     RECT rect_dst = client->monitor_rect, rect_src, rect;
     Drawable window;
     HRGN region;
+    int mode;
 
     if (!hdc || client->layered) return;
     window = X11DRV_get_whole_window( toplevel );
+    mode = get_subwindow_mode( window );
 
     /* if window is exclusive fullscreen, ignore the window region clipping rules */
     if (hwnd == toplevel && NtUserGetPresentRect( toplevel, &rect, -1 /* raw dpi */ )) region = 0;
@@ -399,8 +401,12 @@ static void X11DRV_client_surface_present( struct client_surface *client, HDC hd
     TRACE( "hwnd %p %s to toplevel %p %s region %p\n", hwnd, wine_dbgstr_rect(&rect_src),
            toplevel, wine_dbgstr_rect(&rect_dst), region );
 
-    if (get_dc_drawable( surface->hdc_dst, &rect ) != window || !EqualRect( &rect, &rect_dst ))
-        set_dc_drawable( surface->hdc_dst, window, &rect_dst, IncludeInferiors );
+    if (get_dc_drawable( surface->hdc_dst, &rect ) != window || !EqualRect( &rect, &rect_dst ) ||
+        surface->hdc_dst_mode != mode)
+    {
+        set_dc_drawable( surface->hdc_dst, window, &rect_dst, mode );
+        surface->hdc_dst_mode = mode;
+    }
     NtGdiExtSelectClipRgn( surface->hdc_dst, region, RGN_COPY );
 
     NtGdiStretchBlt( surface->hdc_dst, 0, 0, rect_dst.right - rect_dst.left, rect_dst.bottom - rect_dst.top,
@@ -496,6 +502,15 @@ static INT X11DRV_ExtEscape( PHYSDEV dev, INT escape, INT in_count, LPCVOID in_d
                     TRACE( "SET_DRAWABLE hdc %p drawable %lx dc_rect %s\n",
                            dev->hdc, physDev->drawable, wine_dbgstr_rect(&physDev->dc_rect) );
                     return TRUE;
+                }
+                break;
+            case X11DRV_DOCK_OVERLAY:
+                if (in_count >= sizeof(struct x11drv_escape_dock_overlay))
+                {
+                    struct x11drv_escape_title_info info = {0};
+                    BOOL ret = dock_overlay_window( in_data, &info );
+                    if (out_count >= sizeof(info)) memcpy( out_data, &info, sizeof(info) );
+                    return ret;
                 }
                 break;
             case X11DRV_GET_DRAWABLE:

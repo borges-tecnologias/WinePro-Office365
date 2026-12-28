@@ -10,7 +10,7 @@
 
 set -uo pipefail
 
-WB_VERSION="1.0-build-023"
+WB_VERSION="1.0-build-025"
 
 # ---------------------------------------------------------------------------
 # Locations
@@ -610,14 +610,17 @@ cmd_repair_menus() {
     msg "$n menu entr$([ "$n" = 1 ] && echo y || echo ies) fixed"
 }
 
-# Start the discreet theme-switcher icon: it docks into the top-right
-# corner of each running program's window. Best effort: the picker is a
+# Start the discreet theme and scale switcher: a three-dot button docked
+# into the top-right corner of each running program's window. It prints
+# the DPI when the user changes it. Best effort: the picker is a
 # single instance per bottle, and a missing binary (package built
 # without MinGW) is fine.
 start_theme_picker() {
     local picker="$WINE_HOME/bin/wine-theme-picker.exe"
     [ -f "$picker" ] || return 0
-    ( bottle_env "$1"; exec "$WINE_BIN" "$picker" ) >/dev/null 2>&1 &
+    ( bottle_env "$1"; "$WINE_BIN" "$picker" 2>/dev/null | while read -r dpi; do
+        [[ "$dpi" =~ ^[0-9]+$ ]] && conf_set "$1" dpi "$dpi"
+      done ) >/dev/null 2>&1 &
     disown 2>/dev/null || true
 }
 
@@ -626,7 +629,7 @@ cmd_theme_picker() {
     require_bottle "$name"; require_wine
     [ -f "$WINE_HOME/bin/wine-theme-picker.exe" ] || die "wine-theme-picker.exe not installed"
     start_theme_picker "$name"
-    msg "theme picker started for '$name' (icon in each window's top-right corner)"
+    msg "theme picker started for '$name' (three-dot button in each window's top-right corner)"
 }
 
 cmd_run() {
@@ -857,7 +860,7 @@ Settings  (winebottle set NAME KEY VALUE)
 
 Tools
   config | regedit | taskmgr | control | explorer [NAME]
-  theme-picker [NAME]                    theme icon in each window's top-right corner
+  theme-picker [NAME]                    theme and scale button in each window
   doctor [--porcelain]                     check that the system is ready
   repair-menus                             make program menu entries start this Wine
   gui                                      open the graphical manager

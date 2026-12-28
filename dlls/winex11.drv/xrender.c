@@ -486,7 +486,7 @@ static Picture get_xrender_picture( struct xrender_physdev *dev, HRGN clip_rgn, 
     {
         XRenderPictureAttributes pa;
 
-        pa.subwindow_mode = IncludeInferiors;
+        pa.subwindow_mode = get_subwindow_mode( dev->x11dev->drawable );
         dev->pict = pXRenderCreatePicture( gdi_display, dev->x11dev->drawable,
                                            dev->pict_format, CPSubwindowMode, &pa );
         TRACE( "Allocing pict=%lx dc=%p drawable=%08lx\n",
@@ -1763,7 +1763,7 @@ static BOOL xrenderdrv_StretchBlt( PHYSDEV dst_dev, struct bitblt_coords *dst,
         OffsetRect( &tmp.visrect, -tmp.visrect.left, -tmp.visrect.top );
 
         tmpGC = XCreateGC( gdi_display, physdev_dst->x11dev->drawable, 0, NULL );
-        XSetSubwindowMode( gdi_display, tmpGC, IncludeInferiors );
+        XSetSubwindowMode( gdi_display, tmpGC, get_subwindow_mode( physdev_dst->x11dev->drawable ) );
         XSetGraphicsExposures( gdi_display, tmpGC, False );
         tmp_pixmap = XCreatePixmap( gdi_display, root_window, tmp.visrect.right - tmp.visrect.left,
                                     tmp.visrect.bottom - tmp.visrect.top, physdev_dst->pict_format->depth );
@@ -1833,7 +1833,7 @@ static DWORD xrenderdrv_PutImage( PHYSDEV dev, HRGN clip, BITMAPINFO *info,
             OffsetRect( &tmp.visrect, -tmp.visrect.left, -tmp.visrect.top );
 
             gc = XCreateGC( gdi_display, physdev->x11dev->drawable, 0, NULL );
-            XSetSubwindowMode( gdi_display, gc, IncludeInferiors );
+            XSetSubwindowMode( gdi_display, gc, get_subwindow_mode( physdev->x11dev->drawable ));
             XSetGraphicsExposures( gdi_display, gc, False );
             tmp_pixmap = XCreatePixmap( gdi_display, root_window,
                                         tmp.visrect.right - tmp.visrect.left,

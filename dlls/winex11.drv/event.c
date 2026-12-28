@@ -957,6 +957,13 @@ static BOOL X11DRV_ReparentNotify( HWND hwnd, XEvent *xev )
             return TRUE;
         }
         data->embedder = event->parent;
+        /* no ConfigureNotify is sent for the position within the new parent */
+        if (data->parent)
+        {
+            RECT rect = data->rects.visible;
+            OffsetRect( &rect, event->x - rect.left, event->y - rect.top );
+            host_window_configure_child( data->parent, data->whole_window, rect, FALSE );
+        }
     }
 
     TRACE( "%p/%lx reparented to %lx\n", hwnd, data->whole_window, event->parent );

@@ -5,8 +5,33 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 ## [Não lançado]
 
+## [1.0-build-025] - 2026-12-28
+
+Baseada no Wine **12.0-rc2** (commit `2ec53b8025b`).
+
+### Corrigido
+
+- **O botão de três pontinhos cobria o conteúdo do programa.** Em janelas com
+  barra de título do GNOME, ele agora fica na própria barra, ao lado dos botões
+  de minimizar e fechar, inclusive ao maximizar.
+
+## [1.0-build-024] - 2026-12-28
+
+Baseada no Wine **12.0-rc2** (commit `2ec53b8025b`).
+
+### Corrigido
+
+- **O lápis de temas corria atrás da janela** ao arrastá-la: era uma janela
+  separada, reposicionada a cada 150 ms. Agora a `winex11` o torna parte da
+  janela do programa, e os dois se movem juntos.
+- `winex11`: a posição de uma janela embutida ficava errada até o próximo
+  movimento, e o que ela desenhava só aparecia no evento seguinte.
+
 ### Adicionado
 
+- Escala (DPI) na paleta das janelas, com **−** e **+** de 10% em 10%. Vale para
+  os programas abertos depois, e também aparece no aplicativo de garrafas.
+- `tools/bottles/test-theme-picker.sh`: confere que o botão fica preso à janela.
 - Documentação para continuar o projeto com o Claude Code ou o OpenCode:
   `ARQUITETURA.md`, `INSTRUCOES.md`, `CLAUDE.md` e a skill `wine-letsgo`.
 - Licença MIT (`LICENSE-MIT`) para `tools/bottles/` e a documentação própria.
@@ -14,8 +39,18 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 ### Alterado
 
-- `README.md`: versão correta no título, seção do Office, lápis de temas e
+- O lápis virou um botão de três pontinhos, com a cor da janela, e a lista de
+  temas virou uma paleta de círculos.
+- `README.md`: versão correta no título, seção do Office, capturas de tela e
   `aero-dark`.
+
+### Problemas conhecidos
+
+- Em janelas estreitas do Office, o botão pode encostar no nome do documento.
+- A paleta não fecha ao clicar na área de trabalho vazia; feche com Esc, com
+  outro clique no botão ou clicando em qualquer janela.
+- Com o driver Wayland (desligado por padrão), o botão ainda segue a janela com
+  atraso.
 
 ## [1.0-build-023] - 2026-12-28
 

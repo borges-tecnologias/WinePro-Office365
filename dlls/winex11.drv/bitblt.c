@@ -874,7 +874,7 @@ BOOL X11DRV_StretchBlt( PHYSDEV dst_dev, struct bitblt_coords *dst,
     }
 
     gc = XCreateGC( gdi_display, physDevDst->drawable, 0, NULL );
-    XSetSubwindowMode( gdi_display, gc, IncludeInferiors );
+    XSetSubwindowMode( gdi_display, gc, get_subwindow_mode( physDevDst->drawable ));
     XSetGraphicsExposures( gdi_display, gc, False );
 
     /* retrieve the source */
@@ -1282,7 +1282,7 @@ DWORD X11DRV_PutImage( PHYSDEV dev, HRGN clip, BITMAPINFO *info,
             GC gc = XCreateGC( gdi_display, physdev->drawable, 0, NULL );
             Pixmap src_pixmap = XCreatePixmap( gdi_display, root_window, width, height, vis.depth );
 
-            XSetSubwindowMode( gdi_display, gc, IncludeInferiors );
+            XSetSubwindowMode( gdi_display, gc, get_subwindow_mode( physdev->drawable ));
             XSetGraphicsExposures( gdi_display, gc, False );
             XPutImage( gdi_display, src_pixmap, gc, image, src->visrect.left, 0, 0, 0, width, height );
 
@@ -1847,6 +1847,8 @@ static BOOL x11drv_surface_flush( struct window_surface *window_surface, const R
         }
 #endif /* HAVE_LIBXSHAPE */
     }
+
+    XSetSubwindowMode( gdi_display, surface->gc, get_subwindow_mode( surface->window ));
 
     if (!put_shm_image( ximage, &surface->image->shminfo, surface->window, surface->gc, rect, dirty ))
         XPutImage( gdi_display, surface->window, surface->gc, ximage, dirty->left,
