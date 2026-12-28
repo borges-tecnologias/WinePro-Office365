@@ -2,15 +2,25 @@
 
 Prints:
 
+Primeira tela
+
 <img width="826" height="1312" alt="image" src="https://github.com/user-attachments/assets/af2e873a-8af5-4f11-a928-0f7e61fa56f6" />
 
 <img width="826" height="852" alt="image" src="https://github.com/user-attachments/assets/1bfebf64-8ad9-4d47-b083-0e8ef4b052b9" />
 
+Segunda tela - Escolha a cor do tema na ponta de cada aplicativo
+
 <img width="418" height="441" alt="image" src="https://github.com/user-attachments/assets/fbcdd6aa-1b78-416d-b731-fbf02f5a1451" />
+
+Novo documento
 
 <img width="3440" height="1440" alt="image" src="https://github.com/user-attachments/assets/a2559c1f-16a5-4332-883f-3f754d5642b5" />
 
+Atualizando para Idioma Português do Brasil
+
 <img width="654" height="319" alt="image" src="https://github.com/user-attachments/assets/7353b8eb-fba6-43a9-bd06-c4dbbed77e95" />
+
+Tela principal do documento
 
 <img width="3440" height="1440" alt="image" src="https://github.com/user-attachments/assets/0908cac3-3d26-47c5-b926-07694c9cae57" />
 
