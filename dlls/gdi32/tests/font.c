@@ -8007,6 +8007,37 @@ static void test_add_font_path(void)
     SetCurrentDirectoryW( cwd );
 }
 
+static void test_bidi_controls(void)
+{
+    static const WCHAR controls[] = {0x200e, 0x202a, 0x202c, 0x202d, 0x2066, 0x2068, 0x2069};
+    static const WCHAR *names[] = {L"Tahoma", L"Segoe UI"};
+    SIZE expect, size;
+    HFONT font, old_font;
+    unsigned int i, j;
+    WCHAR str[3];
+    HDC hdc;
+
+    hdc = CreateCompatibleDC(NULL);
+    for (i = 0; i < ARRAY_SIZE(names); i++)
+    {
+        font = CreateFontW(-20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, 0, 0, names[i]);
+        old_font = SelectObject(hdc, font);
+        GetTextExtentPoint32W(hdc, L"AB", 2, &expect);
+        for (j = 0; j < ARRAY_SIZE(controls); j++)
+        {
+            str[0] = 'A';
+            str[1] = controls[j];
+            str[2] = 'B';
+            GetTextExtentPoint32W(hdc, str, 3, &size);
+            ok(size.cx == expect.cx, "%s: %#x: got width %ld, expected %ld.\n",
+                    debugstr_w(names[i]), controls[j], size.cx, expect.cx);
+        }
+        SelectObject(hdc, old_font);
+        DeleteObject(font);
+    }
+    DeleteDC(hdc);
+}
+
 START_TEST(font)
 {
     static const char *test_names[] =
@@ -8029,6 +8060,7 @@ START_TEST(font)
     }
 
     test_stock_fonts();
+    test_bidi_controls();
     test_logfont();
     test_bitmap_font();
     test_outline_font();

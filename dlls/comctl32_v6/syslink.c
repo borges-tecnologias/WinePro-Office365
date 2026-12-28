@@ -1344,7 +1344,7 @@ static LRESULT SYSLINK_Draw (const SYSLINK_INFO *infoPtr, HDC hdc)
     RECT rc;
     PDOC_ITEM Current;
     HFONT hOldFont;
-    COLORREF OldTextColor, OldBkColor;
+    COLORREF OldTextColor, OldBkColor, TextColor;
     HBRUSH hBrush;
     UINT text_flags = ETO_CLIPPED;
     UINT mode = GetBkMode( hdc );
@@ -1361,6 +1361,7 @@ static LRESULT SYSLINK_Draw (const SYSLINK_INFO *infoPtr, HDC hdc)
 
     hBrush = (HBRUSH)SendMessageW(infoPtr->Notify, WM_CTLCOLORSTATIC,
                                   (WPARAM)hdc, (LPARAM)infoPtr->Self);
+    TextColor = GetTextColor(hdc); /* the parent may have changed it */
     if (!(infoPtr->Style & LWS_TRANSPARENT))
     {
         FillRect(hdc, &rc, hBrush);
@@ -1385,7 +1386,7 @@ static LRESULT SYSLINK_Draw (const SYSLINK_INFO *infoPtr, HDC hdc)
             if(Current->Type == slText)
             {
                  SelectObject(hdc, infoPtr->Font);
-                 SetTextColor(hdc, infoPtr->TextColor);
+                 SetTextColor(hdc, TextColor);
             }
             else
             {
@@ -1400,7 +1401,7 @@ static LRESULT SYSLINK_Draw (const SYSLINK_INFO *infoPtr, HDC hdc)
                 if((Current->Type == slLink) && (Current->u.Link.state & LIS_FOCUSED) && infoPtr->HasFocus)
                 {
                     COLORREF PrevTextColor;
-                    PrevTextColor = SetTextColor(hdc, infoPtr->TextColor);
+                    PrevTextColor = SetTextColor(hdc, TextColor);
                     DrawFocusRect(hdc, &bl->rc);
                     SetTextColor(hdc, PrevTextColor);
                 }

@@ -10,7 +10,7 @@
 
 set -uo pipefail
 
-WB_VERSION="1.0-build-022"
+WB_VERSION="1.0-build-023"
 
 # ---------------------------------------------------------------------------
 # Locations
@@ -760,7 +760,7 @@ cmd_backup() {
     require_bottle "$name"
     local out="${2:-$PWD/$name-$(date +%Y%m%d-%H%M%S).winebottle.tar.gz}"
     cmd_kill "$name" >/dev/null
-    tar -C "$BOTTLES_DIR" -czf "$out" "$name"
+    tar -C "$BOTTLES_DIR" --xattrs -czf "$out" "$name"
     msg "backup written to $out"
 }
 
@@ -773,7 +773,7 @@ cmd_restore() {
     [ -e "$(bottle_path "$name")" ] && die "bottle '$name' already exists"
     mkdir -p "$BOTTLES_DIR"
     local tmp; tmp="$(mktemp -d "$BOTTLES_DIR/.restore.XXXXXX")"
-    tar -C "$tmp" -xzf "$file"
+    tar -C "$tmp" --xattrs -xzf "$file"
     mv "$tmp/$orig" "$(bottle_path "$name")"
     rmdir "$tmp"
     msg "bottle '$name' restored"

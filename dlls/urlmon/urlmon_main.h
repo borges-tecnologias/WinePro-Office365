@@ -212,6 +212,7 @@ typedef struct {
 }  BindProtocol;
 
 HRESULT create_binding_protocol(BindProtocol**);
+void release_mime_filter(BindProtocol*);
 void set_binding_sink(BindProtocol*,IInternetProtocolSink*,IInternetBindInfo*);
 
 typedef struct {

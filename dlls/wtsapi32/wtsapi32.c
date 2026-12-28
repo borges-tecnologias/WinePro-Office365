@@ -347,26 +347,28 @@ BOOL WINAPI WTSEnumerateSessionsA(HANDLE server, DWORD reserved, DWORD version,
 BOOL WINAPI WTSEnumerateSessionsW(HANDLE server, DWORD reserved, DWORD version,
         PWTS_SESSION_INFOW *session_info, DWORD *count)
 {
-    static const WCHAR session_name[] = L"Console";
+    static const WCHAR services_name[] = L"Services", console_name[] = L"Console";
+    WTS_SESSION_INFOW *info;
 
     FIXME("%p 0x%08lx 0x%08lx %p %p semi-stub.\n", server, reserved, version, session_info, count);
 
     if (!session_info || !count) return FALSE;
 
-    if (!(*session_info = malloc(sizeof(**session_info) + sizeof(session_name))))
+    if (!(info = malloc(2 * sizeof(*info) + sizeof(services_name) + sizeof(console_name))))
     {
         SetLastError(ERROR_OUTOFMEMORY);
         return FALSE;
     }
-    if (!ProcessIdToSessionId( GetCurrentProcessId(), &(*session_info)->SessionId))
-    {
-        WTSFreeMemory(*session_info);
-        return FALSE;
-    }
-    *count = 1;
-    (*session_info)->State = WTSActive;
-    (*session_info)->pWinStationName = (WCHAR *)((char *)*session_info + sizeof(**session_info));
-    memcpy((*session_info)->pWinStationName, session_name, sizeof(session_name));
+    info[0].SessionId = 0;
+    info[0].State = WTSDisconnected;
+    info[0].pWinStationName = (WCHAR *)(info + 2);
+    memcpy(info[0].pWinStationName, services_name, sizeof(services_name));
+    info[1].SessionId = WTSGetActiveConsoleSessionId();
+    info[1].State = WTSActive;
+    info[1].pWinStationName = info[0].pWinStationName + ARRAY_SIZE(services_name);
+    memcpy(info[1].pWinStationName, console_name, sizeof(console_name));
+    *session_info = info;
+    *count = 2;
 
     return TRUE;
 }
@@ -613,7 +615,8 @@ BOOL WINAPI WTSQuerySessionInformationW(HANDLE server, DWORD session_id, WTS_INF
         FIXME("returning partial WTSINFO\n");
         memset(info, 0, sizeof(*info));
         info->State = WTSActive;
-        if (!ProcessIdToSessionId(GetCurrentProcessId(), &info->SessionId))
+        if (session_id != WTS_CURRENT_SESSION) info->SessionId = session_id;
+        else if (!ProcessIdToSessionId(GetCurrentProcessId(), &info->SessionId))
         {
             free(info);
             return FALSE;
@@ -644,7 +647,9 @@ BOOL WINAPI WTSQuerySessionInformationW(HANDLE server, DWORD session_id, WTS_INF
  */
 BOOL WINAPI WTSQueryUserToken(ULONG session_id, PHANDLE token)
 {
-    FIXME("%lu %p semi-stub!\n", session_id, token);
+    HANDLE dup;
+
+    TRACE("%lu %p\n", session_id, token);
 
     if (!token)
     {
@@ -652,9 +657,25 @@ BOOL WINAPI WTSQueryUserToken(ULONG session_id, PHANDLE token)
         return FALSE;
     }
 
-    return DuplicateHandle(GetCurrentProcess(), GetCurrentProcessToken(),
-                           GetCurrentProcess(), token,
-                           0, FALSE, DUPLICATE_SAME_ACCESS);
+    if (session_id == WTS_CURRENT_SESSION) session_id = WTSGetActiveConsoleSessionId();
+    if (session_id != WTSGetActiveConsoleSessionId())
+    {
+        SetLastError(ERROR_NO_TOKEN);
+        return FALSE;
+    }
+
+    /* services run as the same user, only the session is different */
+    if (!DuplicateTokenEx(GetCurrentProcessToken(), TOKEN_ALL_ACCESS, NULL, SecurityImpersonation,
+                          TokenPrimary, &dup)) return FALSE;
+    if (!SetTokenInformation(dup, TokenSessionId, &session_id, sizeof(session_id)))
+    {
+        DWORD err = GetLastError();
+        CloseHandle(dup);
+        SetLastError(err);
+        return FALSE;
+    }
+    *token = dup;
+    return TRUE;
 }
 
 /************************************************************

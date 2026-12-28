@@ -369,6 +369,7 @@ static void create_user_shared_data(void)
     data->NtMajorVersion              = version.dwMajorVersion;
     data->NtMinorVersion              = version.dwMinorVersion;
     data->SuiteMask                   = version.wSuiteMask;
+    data->ActiveConsoleId             = NtCurrentTeb()->Peb->SessionId;
     wcscpy( data->NtSystemRoot, L"C:\\windows" );
 
     UnmapViewOfFile( data );

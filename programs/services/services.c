@@ -943,6 +943,24 @@ error:
     return ERROR_NOT_ENOUGH_SERVER_MEMORY;
 }
 
+/* services run in session 0, isolated from the session of the user */
+static HANDLE create_services_session_token(void)
+{
+    HANDLE token, ret = NULL;
+    DWORD session = 0;
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE, &token)) return NULL;
+    if (DuplicateTokenEx(token, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenPrimary, &ret) &&
+        !SetTokenInformation(ret, TokenSessionId, &session, sizeof(session)))
+    {
+        WINE_ERR("failed to set the session, error %lu\n", GetLastError());
+        CloseHandle(ret);
+        ret = NULL;
+    }
+    CloseHandle(token);
+    return ret;
+}
+
 static DWORD service_start_process(struct service_entry *service_entry, struct process_entry **new_process,
                                    BOOL *shared_process)
 {
@@ -950,7 +968,7 @@ static DWORD service_start_process(struct service_entry *service_entry, struct p
     PROCESS_INFORMATION pi;
     STARTUPINFOW si;
     BOOL is_wow64 = FALSE;
-    HANDLE token;
+    HANDLE token, session_token = NULL;
     WCHAR *path;
     DWORD err;
     BOOL r;
@@ -1059,6 +1077,7 @@ found:
     si.cb = sizeof(STARTUPINFOW);
     if (!(service_entry->config.dwServiceType & SERVICE_INTERACTIVE_PROCESS))
     {
+        session_token = create_services_session_token();
         si.lpDesktop = (WCHAR *)L"__wineservice_winstation\\Default";
     }
 
@@ -1087,7 +1106,8 @@ found:
     process->use_count++;
     service_unlock(service_entry);
 
-    r = CreateProcessW(NULL, path, NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS, environment, NULL, &si, &pi);
+    r = CreateProcessAsUserW(session_token, NULL, path, NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS, environment, NULL, &si, &pi);
+    if (session_token) CloseHandle(session_token);
     free(path);
     if (!r)
     {

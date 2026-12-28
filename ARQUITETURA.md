@@ -78,6 +78,11 @@ grava uma paleta cinza em `Control Panel\Colors`, com cópia no `ThemeManager`, 
 | `windows.web` | `HttpClient` e `HttpBaseProtocolFilter` (`http.c`) | Word fecha após 1 minuto conectado |
 | `d2d1` | `CreateSharedBitmap` herda as opções do bitmap de origem | grade do Excel preta |
 | `dxgi` | `Present1` com `DirtyRects` completa o quadro com o anterior | faixa e página do Word pretas |
+| `urlmon` | libera o filtro MIME ao soltar o fluxo | arquivo preso; atualização falha com 30015 |
+| `rstrtmgr` | Restart Manager: lista e fecha programas; só reinicia serviços | atualização falha com 30147-26 se houver Office aberto |
+| `ntdll` | `RtlValidRelativeSecurityDescriptor` com a lógica certa | registro virtual do Office vazio; idioma não instala |
+| `server`, `services`, `wtsapi32` | serviços na sessão 0; estação de janelas buscada na sessão do processo | pedido "Salve o seu trabalho" invisível |
+| `comctl32_v6`, `win32u` | `SysLink` respeita a cor do programa; caracteres de direção não aparecem | mensagens do instalador ilegíveis |
 
 ### Padrões do registro (`loader/wine.inf.in`)
 

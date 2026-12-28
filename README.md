@@ -1,6 +1,6 @@
 # WinePro-Office365
 
-**Wine 1.0 (1.0-build-022)**
+**Wine 1.0 (1.0-build-023)**
 
 Uma distribuição pronta para uso do **Wine 12.0-rc2**, com um gerenciador de
 garrafas (*bottles*) no estilo do CrossOver: cada aplicativo do Windows pode
@@ -36,7 +36,7 @@ menu, backup e diagnóstico do sistema.
 Baixe o `.deb` em [Releases](https://github.com/borges-tecnologias/WinePro-Office365/releases) (Ubuntu 26.04, 64 bits) e instale:
 
 ```sh
-sudo apt install ./wine.1.0-build-022_Office_365_amd64.deb
+sudo apt install ./wine.1.0-build-023_Office_365_amd64.deb
 ```
 
 O pacote instala:

@@ -17,6 +17,38 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 - `README.md`: versão correta no título, seção do Office, lápis de temas e
   `aero-dark`.
 
+## [1.0-build-023] - 2026-12-28
+
+Baseada no Wine **12.0-rc2** (commit `2ec53b8025b`).
+
+### Corrigido
+
+- **Atualizar o Office terminava em "Algo deu errado"**, e por isso não era
+  possível instalar idiomas em Opções > Idioma. Eram quatro defeitos:
+  - a `urlmon` não liberava o arquivo baixado (erro 30015);
+  - a `rstrtmgr` era só um esqueleto, e o Office não sabia quais programas
+    fechar (erro 30147-26);
+  - a `ntdll` recusava todo descritor de segurança válido, e o registro virtual
+    do Office era gravado vazio;
+  - os serviços rodavam na sessão do usuário, e o pedido para fechar os
+    programas abria numa área invisível.
+- **Mensagens do instalador do Office ilegíveis no tema escuro**: o `SysLink`
+  ignorava a cor de texto definida pelo programa.
+- Caixinhas em volta de textos do Office: caracteres de direção (U+202A, U+202C
+  e outros) eram desenhados.
+- `winebottle backup` e `restore` perdiam os links do Office, que não abria
+  depois de restaurado. Backups feitos antes desta versão continuam sem eles.
+
+### Alterado
+
+- Serviços rodam na sessão 0, como no Windows desde o Vista. Os programas do
+  usuário continuam na sessão 1.
+
+### Problemas conhecidos
+
+- Os botões de minimizar e fechar do instalador do Office ficam escuros no tema
+  escuro: o próprio Office usa a cor de botão do sistema.
+
 ## [1.0-build-022] - 2026-12-28
 
 Baseada no Wine **12.0-rc2** (commit `2ec53b8025b`).

@@ -1,0 +1,5 @@
+TESTDLL   = rstrtmgr.dll
+IMPORTS   = rstrtmgr user32
+
+SOURCES = \
+	rstrtmgr.c

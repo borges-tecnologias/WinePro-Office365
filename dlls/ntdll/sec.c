@@ -550,14 +550,40 @@ BOOLEAN WINAPI RtlValidSecurityDescriptor(PSECURITY_DESCRIPTOR descriptor)
     return sd && sd->Revision == SECURITY_DESCRIPTOR_REVISION;
 }
 
+static BOOL valid_relative_sid(const SECURITY_DESCRIPTOR_RELATIVE *sd, ULONG length, ULONG offset)
+{
+    SID *sid = (SID *)((BYTE *)sd + offset);
+
+    if (offset < sizeof(*sd) || offset > length || length - offset < offsetof(SID, SubAuthority)) return FALSE;
+    return RtlValidSid(sid) && RtlLengthSid(sid) <= length - offset;
+}
+
+static BOOL valid_relative_acl(const SECURITY_DESCRIPTOR_RELATIVE *sd, ULONG length, ULONG offset)
+{
+    ACL *acl = (ACL *)((BYTE *)sd + offset);
+
+    if (offset < sizeof(*sd) || offset > length || length - offset < sizeof(*acl)) return FALSE;
+    return acl->AclSize >= sizeof(*acl) && acl->AclSize <= length - offset && RtlValidAcl(acl);
+}
+
 /**************************************************************************
  * RtlValidRelativeSecurityDescriptor		[NTDLL.@]
  */
 BOOLEAN WINAPI RtlValidRelativeSecurityDescriptor(PSECURITY_DESCRIPTOR descriptor,
     ULONG length, SECURITY_INFORMATION info)
 {
-    FIXME("%p,%lu,%ld: semi-stub\n", descriptor, length, info);
-    return RtlValidSecurityDescriptor(descriptor) == STATUS_SUCCESS;
+    const SECURITY_DESCRIPTOR_RELATIVE *sd = descriptor;
+
+    TRACE("%p,%lu,%#lx\n", descriptor, length, info);
+
+    if (length < sizeof(*sd) || !RtlValidSecurityDescriptor(descriptor)) return FALSE;
+    if (!(sd->Control & SE_SELF_RELATIVE)) return FALSE;
+
+    if (sd->Owner ? !valid_relative_sid(sd, length, sd->Owner) : (info & OWNER_SECURITY_INFORMATION)) return FALSE;
+    if (sd->Group ? !valid_relative_sid(sd, length, sd->Group) : (info & GROUP_SECURITY_INFORMATION)) return FALSE;
+    if ((sd->Control & SE_DACL_PRESENT) && sd->Dacl && !valid_relative_acl(sd, length, sd->Dacl)) return FALSE;
+    if ((sd->Control & SE_SACL_PRESENT) && sd->Sacl && !valid_relative_acl(sd, length, sd->Sacl)) return FALSE;
+    return TRUE;
 }
 
 /**************************************************************************
@@ -1130,7 +1156,6 @@ NTSTATUS WINAPI RtlNewSecurityObjectEx(PSECURITY_DESCRIPTOR parent, PSECURITY_DE
     needed += sizeof(world_sid);
     needed += sizeof(world_sid);
     needed += world_access_acl_size;
-    needed += world_access_acl_size;
 
     if (!(buffer = RtlAllocateHeap( GetProcessHeap(), 0, needed ))) return STATUS_NO_MEMORY;
     relative = (SECURITY_DESCRIPTOR_RELATIVE *)buffer;
@@ -1139,7 +1164,7 @@ NTSTATUS WINAPI RtlNewSecurityObjectEx(PSECURITY_DESCRIPTOR parent, PSECURITY_DE
         RtlFreeHeap( GetProcessHeap(), 0, buffer );
         return status;
     }
-    relative->Control |= SE_SELF_RELATIVE;
+    relative->Control |= SE_SELF_RELATIVE | SE_DACL_PRESENT;
     offset = sizeof(SECURITY_DESCRIPTOR_RELATIVE);
 
     memcpy( buffer + offset, &world_sid, sizeof(world_sid) );
@@ -1152,10 +1177,6 @@ NTSTATUS WINAPI RtlNewSecurityObjectEx(PSECURITY_DESCRIPTOR parent, PSECURITY_DE
 
     get_world_access_acl( (ACL *)(buffer + offset) );
     relative->Dacl = offset;
-    offset += world_access_acl_size;
-
-    get_world_access_acl( (ACL *)(buffer + offset) );
-    relative->Sacl = offset;
 
     *descr = relative;
     return STATUS_SUCCESS;

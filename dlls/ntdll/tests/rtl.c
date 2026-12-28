@@ -3830,6 +3830,65 @@ static void test_RtlValidSecurityDescriptor(void)
     free(sd);
 }
 
+static void test_RtlValidRelativeSecurityDescriptor(void)
+{
+    static const SID world = { SID_REVISION, 1, { SECURITY_WORLD_SID_AUTHORITY }, { SECURITY_WORLD_RID } };
+    static const SECURITY_INFORMATION all_info = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION
+                                                 | DACL_SECURITY_INFORMATION;
+    GENERIC_MAPPING mapping = { KEY_READ, KEY_WRITE, KEY_EXECUTE, KEY_ALL_ACCESS };
+    char acl_buffer[64], buffer[256];
+    SECURITY_DESCRIPTOR_RELATIVE *rel = (SECURITY_DESCRIPTOR_RELATIVE *)buffer;
+    ACL *acl = (ACL *)acl_buffer;
+    PSECURITY_DESCRIPTOR descr;
+    SECURITY_DESCRIPTOR sd;
+    NTSTATUS status;
+    BOOLEAN ret;
+    ULONG size;
+
+    RtlCreateSecurityDescriptor( &sd, SECURITY_DESCRIPTOR_REVISION );
+    RtlCreateAcl( acl, sizeof(acl_buffer), ACL_REVISION );
+    RtlAddAccessAllowedAce( acl, ACL_REVISION, KEY_ALL_ACCESS, (PSID)&world );
+    RtlSetOwnerSecurityDescriptor( &sd, (PSID)&world, FALSE );
+    RtlSetGroupSecurityDescriptor( &sd, (PSID)&world, FALSE );
+    RtlSetDaclSecurityDescriptor( &sd, TRUE, acl, FALSE );
+
+    ret = RtlValidRelativeSecurityDescriptor( &sd, sizeof(sd), 0 );
+    ok( !ret, "absolute descriptor is valid\n" );
+
+    size = sizeof(buffer);
+    status = RtlAbsoluteToSelfRelativeSD( &sd, rel, &size );
+    ok( !status, "got %#lx\n", status );
+    size = RtlLengthSecurityDescriptor( rel );
+
+    ret = RtlValidRelativeSecurityDescriptor( rel, size, 0 );
+    ok( ret, "descriptor is not valid\n" );
+    ret = RtlValidRelativeSecurityDescriptor( rel, size, all_info );
+    ok( ret, "descriptor is not valid\n" );
+    ret = RtlValidRelativeSecurityDescriptor( rel, size - 1, 0 );
+    ok( !ret, "truncated descriptor is valid\n" );
+    ret = RtlValidRelativeSecurityDescriptor( rel, sizeof(*rel) - 1, 0 );
+    ok( !ret, "truncated descriptor is valid\n" );
+
+    rel->Owner = size;
+    ret = RtlValidRelativeSecurityDescriptor( rel, size, 0 );
+    ok( !ret, "descriptor with owner out of bounds is valid\n" );
+    rel->Owner = 0;
+    ret = RtlValidRelativeSecurityDescriptor( rel, size, 0 );
+    ok( ret, "descriptor without owner is not valid\n" );
+    ret = RtlValidRelativeSecurityDescriptor( rel, size, OWNER_SECURITY_INFORMATION );
+    ok( !ret, "descriptor without required owner is valid\n" );
+
+    status = RtlNewSecurityObject( NULL, NULL, &descr, TRUE, NULL, &mapping );
+    ok( !status, "got %#lx\n", status );
+    size = RtlLengthSecurityDescriptor( descr );
+    ret = RtlValidRelativeSecurityDescriptor( descr, size, 0 );
+    ok( ret, "new security object is not valid\n" );
+    rel = descr;
+    ok( rel->Control & SE_DACL_PRESENT, "got control %#x\n", rel->Control );
+    ok( rel->Dacl < size, "got DACL offset %lu, size %lu\n", rel->Dacl, size );
+    RtlDeleteSecurityObject( &descr );
+}
+
 static void test_RtlFindExportedRoutineByName(void)
 {
     void *proc;
@@ -5610,6 +5669,7 @@ START_TEST(rtl)
     test_RtlInitializeSid();
     test_RtlCopySid();
     test_RtlValidSecurityDescriptor();
+    test_RtlValidRelativeSecurityDescriptor();
     test_RtlFindExportedRoutineByName();
     test_RtlGetDeviceFamilyInfoEnum();
     test_RtlConvertDeviceFamilyInfoToString();

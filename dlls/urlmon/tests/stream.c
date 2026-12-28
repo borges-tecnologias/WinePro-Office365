@@ -378,6 +378,259 @@ static void test_URLOpenStreamW(void)
     ok(hr == S_OK, "URLOpenStreamW failed with error 0x%08lx\n", hr);
 }
 
+/* A MIME filter that, like the one from MS Office, only drops its references when it's destroyed. */
+static IInternetProtocol *filtered_protocol;
+static IInternetProtocolSink *filtered_sink;
+static LONG filter_ref;
+
+static ULONG filter_addref(void)
+{
+    return InterlockedIncrement(&filter_ref);
+}
+
+static ULONG filter_release(void)
+{
+    ULONG ref = InterlockedDecrement(&filter_ref);
+
+    if(!ref) {
+        if(filtered_sink)
+            IInternetProtocolSink_Release(filtered_sink);
+        if(filtered_protocol)
+            IInternetProtocol_Release(filtered_protocol);
+        filtered_sink = NULL;
+        filtered_protocol = NULL;
+    }
+    return ref;
+}
+
+static HRESULT filter_qi(REFIID riid, void **ppv);
+
+static HRESULT WINAPI FilterSink_QueryInterface(IInternetProtocolSink *iface, REFIID riid, void **ppv)
+{
+    return filter_qi(riid, ppv);
+}
+
+static ULONG WINAPI FilterSink_AddRef(IInternetProtocolSink *iface)
+{
+    return filter_addref();
+}
+
+static ULONG WINAPI FilterSink_Release(IInternetProtocolSink *iface)
+{
+    return filter_release();
+}
+
+static HRESULT WINAPI FilterSink_Switch(IInternetProtocolSink *iface, PROTOCOLDATA *data)
+{
+    return IInternetProtocolSink_Switch(filtered_sink, data);
+}
+
+static HRESULT WINAPI FilterSink_ReportProgress(IInternetProtocolSink *iface, ULONG code, const WCHAR *text)
+{
+    return IInternetProtocolSink_ReportProgress(filtered_sink, code, text);
+}
+
+static HRESULT WINAPI FilterSink_ReportData(IInternetProtocolSink *iface, DWORD bscf, ULONG progress, ULONG max)
+{
+    return IInternetProtocolSink_ReportData(filtered_sink, bscf, progress, max);
+}
+
+static HRESULT WINAPI FilterSink_ReportResult(IInternetProtocolSink *iface, HRESULT result, DWORD error, const WCHAR *str)
+{
+    return IInternetProtocolSink_ReportResult(filtered_sink, result, error, str);
+}
+
+static const IInternetProtocolSinkVtbl FilterSinkVtbl = {
+    FilterSink_QueryInterface,
+    FilterSink_AddRef,
+    FilterSink_Release,
+    FilterSink_Switch,
+    FilterSink_ReportProgress,
+    FilterSink_ReportData,
+    FilterSink_ReportResult
+};
+
+static IInternetProtocolSink filter_sink = { &FilterSinkVtbl };
+
+static HRESULT WINAPI Filter_QueryInterface(IInternetProtocol *iface, REFIID riid, void **ppv)
+{
+    return filter_qi(riid, ppv);
+}
+
+static ULONG WINAPI Filter_AddRef(IInternetProtocol *iface)
+{
+    return filter_addref();
+}
+
+static ULONG WINAPI Filter_Release(IInternetProtocol *iface)
+{
+    return filter_release();
+}
+
+static HRESULT WINAPI Filter_Start(IInternetProtocol *iface, const WCHAR *url, IInternetProtocolSink *sink,
+        IInternetBindInfo *bind_info, DWORD flags, HANDLE_PTR reserved)
+{
+    PROTOCOLFILTERDATA *data = (PROTOCOLFILTERDATA *)reserved;
+
+    filtered_protocol = data->pProtocol;
+    IInternetProtocol_AddRef(filtered_protocol);
+    filtered_sink = sink;
+    IInternetProtocolSink_AddRef(filtered_sink);
+    return S_OK;
+}
+
+static HRESULT WINAPI Filter_Continue(IInternetProtocol *iface, PROTOCOLDATA *data)
+{
+    return IInternetProtocol_Continue(filtered_protocol, data);
+}
+
+static HRESULT WINAPI Filter_Abort(IInternetProtocol *iface, HRESULT reason, DWORD options)
+{
+    return IInternetProtocol_Abort(filtered_protocol, reason, options);
+}
+
+static HRESULT WINAPI Filter_Terminate(IInternetProtocol *iface, DWORD options)
+{
+    return IInternetProtocol_Terminate(filtered_protocol, options);
+}
+
+static HRESULT WINAPI Filter_Suspend(IInternetProtocol *iface)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI Filter_Resume(IInternetProtocol *iface)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI Filter_Read(IInternetProtocol *iface, void *buf, ULONG size, ULONG *read)
+{
+    return IInternetProtocol_Read(filtered_protocol, buf, size, read);
+}
+
+static HRESULT WINAPI Filter_Seek(IInternetProtocol *iface, LARGE_INTEGER move, DWORD origin, ULARGE_INTEGER *pos)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI Filter_LockRequest(IInternetProtocol *iface, DWORD options)
+{
+    return IInternetProtocol_LockRequest(filtered_protocol, options);
+}
+
+static HRESULT WINAPI Filter_UnlockRequest(IInternetProtocol *iface)
+{
+    return IInternetProtocol_UnlockRequest(filtered_protocol);
+}
+
+static const IInternetProtocolVtbl FilterVtbl = {
+    Filter_QueryInterface,
+    Filter_AddRef,
+    Filter_Release,
+    Filter_Start,
+    Filter_Continue,
+    Filter_Abort,
+    Filter_Terminate,
+    Filter_Suspend,
+    Filter_Resume,
+    Filter_Read,
+    Filter_Seek,
+    Filter_LockRequest,
+    Filter_UnlockRequest
+};
+
+static IInternetProtocol filter = { &FilterVtbl };
+
+static HRESULT filter_qi(REFIID riid, void **ppv)
+{
+    if(IsEqualGUID(riid, &IID_IInternetProtocolSink))
+        *ppv = &filter_sink;
+    else if(IsEqualGUID(riid, &IID_IUnknown) || IsEqualGUID(riid, &IID_IInternetProtocolRoot)
+            || IsEqualGUID(riid, &IID_IInternetProtocol))
+        *ppv = &filter;
+    else {
+        *ppv = NULL;
+        return E_NOINTERFACE;
+    }
+
+    filter_addref();
+    return S_OK;
+}
+
+static HRESULT WINAPI FilterCF_QueryInterface(IClassFactory *iface, REFIID riid, void **ppv)
+{
+    if(IsEqualGUID(riid, &IID_IUnknown) || IsEqualGUID(riid, &IID_IClassFactory)) {
+        *ppv = iface;
+        return S_OK;
+    }
+
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI FilterCF_AddRef(IClassFactory *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI FilterCF_Release(IClassFactory *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI FilterCF_CreateInstance(IClassFactory *iface, IUnknown *outer, REFIID riid, void **ppv)
+{
+    return filter_qi(riid, ppv);
+}
+
+static HRESULT WINAPI FilterCF_LockServer(IClassFactory *iface, BOOL lock)
+{
+    return S_OK;
+}
+
+static const IClassFactoryVtbl FilterCFVtbl = {
+    FilterCF_QueryInterface,
+    FilterCF_AddRef,
+    FilterCF_Release,
+    FilterCF_CreateInstance,
+    FilterCF_LockServer
+};
+
+static IClassFactory filter_cf = { &FilterCFVtbl };
+
+static void test_mime_filter_release(void)
+{
+    IInternetSession *session;
+    IStream *stream = NULL;
+    char buffer[256];
+    HRESULT hr;
+    BOOL ret;
+
+    hr = CoInternetGetSession(0, &session, 0);
+    ok(hr == S_OK, "CoInternetGetSession failed with error 0x%08lx\n", hr);
+    hr = IInternetSession_RegisterMimeFilter(session, &filter_cf, &IID_NULL, L"text/html");
+    ok(hr == S_OK, "RegisterMimeFilter failed with error 0x%08lx\n", hr);
+
+    hr = URLOpenBlockingStreamW(NULL, INDEX_HTML, &stream, 0, NULL);
+    ok(hr == S_OK, "URLOpenBlockingStreamW failed with error 0x%08lx\n", hr);
+    ok(filter_ref > 0, "the filter is not used\n");
+
+    buffer[0] = 0;
+    hr = IStream_Read(stream, buffer, sizeof(buffer), NULL);
+    ok(hr == S_OK, "IStream_Read failed with error 0x%08lx\n", hr);
+    ok(!memcmp(buffer, szHtmlDoc, sizeof(szHtmlDoc)-1), "read data differs from file\n");
+    IStream_Release(stream);
+
+    ok(!filter_ref, "the filter is leaked, ref %ld\n", filter_ref);
+    ret = DeleteFileA(wszIndexHtmlA);
+    ok(ret, "the file is still open, error %lu\n", GetLastError());
+
+    hr = IInternetSession_UnregisterMimeFilter(session, &filter_cf, L"text/html");
+    ok(hr == S_OK, "UnregisterMimeFilter failed with error 0x%08lx\n", hr);
+    IInternetSession_Release(session);
+}
+
 START_TEST(stream)
 {
     if(!GetProcAddress(GetModuleHandleA("urlmon.dll"), "CompareSecurityIds")) {
@@ -388,5 +641,6 @@ START_TEST(stream)
     create_file();
     test_URLOpenBlockingStreamW();
     test_URLOpenStreamW();
+    test_mime_filter_release();
     DeleteFileA(wszIndexHtmlA);
 }

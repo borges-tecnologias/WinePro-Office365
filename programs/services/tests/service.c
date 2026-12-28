@@ -27,6 +27,7 @@
 #include <userenv.h>
 #include <sddl.h>
 #include <shlobj.h>
+#include <wtsapi32.h>
 
 #include "wine/test.h"
 
@@ -98,6 +99,74 @@ static void test_winstation(void)
     r = GetUserObjectInformationA(winstation, UOI_FLAGS, &flags, sizeof(flags), NULL);
     service_ok(r, "GetUserObjectInformation(UOI_NAME) failed: %lu\n", GetLastError());
     service_ok(!(flags.dwFlags & WSF_VISIBLE), "winstation has flags %lx\n", flags.dwFlags);
+}
+
+static DWORD WINAPI find_window_thread(void *arg)
+{
+    return FindWindowA("Static", "wine_service_child") != NULL;
+}
+
+/* started by the service in the session of the user */
+static DWORD session_child(void)
+{
+    USEROBJECTFLAGS flags = {0};
+    DWORD session = 0, found = 0;
+    HANDLE thread;
+    HWND hwnd;
+
+    hwnd = CreateWindowA("Static", "wine_service_child", WS_POPUP, 0, 0, 10, 10, NULL, NULL, NULL, NULL);
+    if (!hwnd) return 1;
+    if (!GetUserObjectInformationA(GetProcessWindowStation(), UOI_FLAGS, &flags, sizeof(flags), NULL)) return 2;
+    if (!(flags.dwFlags & WSF_VISIBLE)) return 3;
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &session)) return 4;
+    if (session != WTSGetActiveConsoleSessionId()) return 5;
+    /* new threads must use the same desktop */
+    thread = CreateThread(NULL, 0, find_window_thread, NULL, 0, NULL);
+    WaitForSingleObject(thread, 10000);
+    GetExitCodeThread(thread, &found);
+    if (!found) return 6;
+    DestroyWindow(hwnd);
+    return 0;
+}
+
+static void test_session(void)
+{
+    WCHAR desktop[] = L"winsta0\\default";
+    STARTUPINFOW si = { sizeof(si) };
+    char path[MAX_PATH], cmdA[MAX_PATH + 50];
+    WCHAR cmd[MAX_PATH + 50];
+    PROCESS_INFORMATION pi;
+    DWORD session = 0xdeadbeef, console, ret;
+    HANDLE token;
+    BOOL r;
+
+    r = ProcessIdToSessionId(GetCurrentProcessId(), &session);
+    service_ok(r, "ProcessIdToSessionId failed: %lu\n", GetLastError());
+    service_ok(!session, "got session %lu\n", session);
+
+    console = WTSGetActiveConsoleSessionId();
+    service_ok(console && console != ~0u, "got console session %lu\n", console);
+
+    r = WTSQueryUserToken(console, &token);
+    service_ok(r, "WTSQueryUserToken failed: %lu\n", GetLastError());
+    if (!r) return;
+
+    GetModuleFileNameA(NULL, path, sizeof(path));
+    sprintf(cmdA, "\"%s\" service session_child none", path);
+    MultiByteToWideChar(CP_ACP, 0, cmdA, -1, cmd, ARRAY_SIZE(cmd));
+    si.lpDesktop = desktop;
+    r = CreateProcessAsUserW(token, NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
+    service_ok(r, "CreateProcessAsUser failed: %lu\n", GetLastError());
+    if (r)
+    {
+        ret = WaitForSingleObject(pi.hProcess, 30000);
+        service_ok(!ret, "wait failed: %lu\n", ret);
+        GetExitCodeProcess(pi.hProcess, &ret);
+        service_ok(!ret, "child failed with %lu\n", ret);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    CloseHandle(token);
 }
 
 /*
@@ -483,7 +552,7 @@ static void check_token_information(const char *username, HANDLE token)
         {
             DWORD *id = (DWORD *)buffer;
 
-            service_todo_wine_ok(*id == 0, "Got unexpected id %#lx.\n", *id);
+            service_ok(*id == 0, "Got unexpected id %#lx.\n", *id);
             break;
         }
         case TokenElevationType:
@@ -832,6 +901,7 @@ static DWORD WINAPI service_handler(DWORD ctrl, DWORD event_type, void *event_da
         return NO_ERROR;
     case 128:
         test_winstation();
+        test_session();
         test_create_window();
         test_monitors();
         test_LogonUser();
@@ -1389,6 +1459,8 @@ START_TEST(service)
     }
 
     argc = winetest_get_mainargs(&argv);
+
+    if (argc >= 3 && !strcmp(argv[2], "session_child")) ExitProcess(session_child());
 
     if(argc < 3) {
         test_runner(test_service);

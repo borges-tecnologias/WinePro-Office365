@@ -1213,7 +1213,7 @@ DECL_HANDLER(create_token)
     else
         dacl = default_dacl = create_default_dacl( owner );
 
-    token = create_token( req->primary, default_session_id, user, owner, primary_group, groups,
+    token = create_token( req->primary, current->process->session_id, user, owner, primary_group, groups,
                           req->group_count, privs, req->priv_count, dacl, NULL,
                           req->impersonation_level, TokenElevationTypeFull );
     if (token)
@@ -1611,6 +1611,26 @@ DECL_HANDLER(set_token_default_dacl)
         if (acl_size)
             token->default_dacl = memdup( acl, acl_size );
 
+        release_object( token );
+    }
+}
+
+DECL_HANDLER(set_token_session_id)
+{
+    struct token *token;
+
+    /* only the sessions that have an object directory can be used */
+    if (req->session_id && req->session_id != default_session_id)
+    {
+        set_error( STATUS_INVALID_PARAMETER );
+        return;
+    }
+
+    if ((token = (struct token *)get_handle_obj( current->process, req->handle,
+                                                 TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID,
+                                                 &token_ops )))
+    {
+        token->session_id = req->session_id;
         release_object( token );
     }
 }

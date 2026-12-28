@@ -375,6 +375,7 @@ static ULONG WINAPI StgMedUnk_Release(IUnknown *iface)
     if(!ref) {
         if(This->file != INVALID_HANDLE_VALUE)
             CloseHandle(This->file);
+        release_mime_filter(CONTAINING_RECORD(This->protocol, BindProtocol, IInternetProtocolEx_iface));
         IInternetProtocolEx_Release(This->protocol);
         free(This->cache_file);
         free(This);

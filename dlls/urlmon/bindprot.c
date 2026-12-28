@@ -303,12 +303,9 @@ static ULONG WINAPI BindProtocol_AddRef(IInternetProtocolEx *iface)
     return ref;
 }
 
-static void release_protocol_handler(BindProtocol *This)
+/* The filter may hold references to us until it's destroyed, so the last user of the binding needs to call this. */
+void release_mime_filter(BindProtocol *This)
 {
-    if(This->protocol) {
-        IInternetProtocol_Release(This->protocol);
-        This->protocol = NULL;
-    }
     if(This->protocol_handler && This->protocol_handler != &This->default_protocol_handler.IInternetProtocol_iface) {
         IInternetProtocol_Release(This->protocol_handler);
         This->protocol_handler = &This->default_protocol_handler.IInternetProtocol_iface;
@@ -318,6 +315,15 @@ static void release_protocol_handler(BindProtocol *This)
         IInternetProtocolSink_Release(This->protocol_sink_handler);
         This->protocol_sink_handler = &This->default_protocol_handler.IInternetProtocolSink_iface;
     }
+}
+
+static void release_protocol_handler(BindProtocol *This)
+{
+    if(This->protocol) {
+        IInternetProtocol_Release(This->protocol);
+        This->protocol = NULL;
+    }
+    release_mime_filter(This);
     if(This->protocol_unk) {
         IUnknown_Release(This->protocol_unk);
         This->protocol_unk = NULL;

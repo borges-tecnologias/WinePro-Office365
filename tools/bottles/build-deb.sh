@@ -9,7 +9,7 @@ OUT_DIR="$(readlink -f "${2:?usage: build-deb.sh BUILD_DIR OUTPUT_DIR}")"
 HERE="$(dirname "$(readlink -f "$0")")"
 PREFIX=/opt/wine-1.0
 PKG=wine-1.0
-VERSION=1.0-build-022
+VERSION=1.0-build-023
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 

@@ -36,6 +36,7 @@
 #include "request.h"
 #include "process.h"
 #include "user.h"
+#include "unicode.h"
 #include "file.h"
 #include "security.h"
 
@@ -466,6 +467,21 @@ void set_process_default_desktop( struct process *process, struct desktop *deskt
         set_thread_default_desktop( thread, desktop, handle );
 }
 
+/* open the directory containing the window stations of a session */
+static struct object *open_winstations_dir( unsigned int session_id )
+{
+    struct object_params params = { .attr = OBJ_CASE_INSENSITIVE };
+    struct object *dir;
+    char buffer[64];
+    WCHAR *name;
+
+    snprintf( buffer, sizeof(buffer), "\\Sessions\\%u\\Windows\\WindowStations", session_id );
+    if (!(name = ascii_to_unicode_str( buffer, &params.name ))) return NULL;
+    dir = open_named_object( &params );
+    free( name );
+    return dir;
+}
+
 /* connect a process to its window station */
 void connect_process_winstation( struct process *process, struct unicode_str desktop_name,
                                  struct thread *parent_thread, struct process *parent_process )
@@ -476,6 +492,7 @@ void connect_process_winstation( struct process *process, struct unicode_str des
     const WCHAR *wch, *end;
     obj_handle_t handle;
     struct object_params params = { .attr = OBJ_CASE_INSENSITIVE | OBJ_OPENIF };
+    struct object *dir = NULL;
 
     for (wch = desktop_name.str, end = wch + desktop_name.len / sizeof(WCHAR); wch != end; wch++)
     {
@@ -489,7 +506,10 @@ void connect_process_winstation( struct process *process, struct unicode_str des
         }
     }
 
+    if (winstation_name.len) dir = open_winstations_dir( process->session_id );
+
     params.ops  = &winstation_ops;
+    params.root = dir;
     params.name = winstation_name;
 
     /* check for an inherited winstation handle (don't ask...) */
@@ -497,11 +517,12 @@ void connect_process_winstation( struct process *process, struct unicode_str des
     {
         winstation = (struct winstation *)get_handle_obj( process, handle, 0, &winstation_ops );
     }
-    else if (winstation_name.len && (winstation = open_named_object( &params )))
+    else if (dir && (winstation = open_named_object( &params )))
     {
         handle = alloc_handle( process, winstation, STANDARD_RIGHTS_REQUIRED | WINSTA_ALL_ACCESS, 0 );
     }
-    else if (parent_process->winstation)
+    else if (!winstation_name.len && parent_process->winstation &&
+             process->session_id == parent_process->session_id)
     {
         handle = duplicate_handle( parent_process, parent_process->winstation,
                                    process, 0, 0, DUPLICATE_SAME_ACCESS );
@@ -543,6 +564,7 @@ void connect_process_winstation( struct process *process, struct unicode_str des
 done:
     if (desktop) release_object( desktop );
     if (winstation) release_object( winstation );
+    if (dir) release_object( dir );
     clear_error();
 }
 
@@ -967,10 +989,13 @@ DECL_HANDLER(enum_winstation)
     }
     else
     {
+        struct object *dir = open_winstations_dir( current->process->session_id );
+
         LIST_FOR_EACH_ENTRY( winstation, &winstation_list, struct winstation, entry )
         {
             unsigned int access = WINSTA_ENUMERATE;
             if (!(name = winstation->obj.name)) continue;
+            if (name->parent != dir) continue;
             if (!check_object_access( NULL, &winstation->obj, &access )) continue;
             reply->count++;
             reply->total += name->len + sizeof(WCHAR);
@@ -980,6 +1005,7 @@ DECL_HANDLER(enum_winstation)
                 *ptr++ = 0;
             }
         }
+        if (dir) release_object( dir );
     }
 
     if (reply->total <= size)

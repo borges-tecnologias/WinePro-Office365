@@ -35,6 +35,7 @@
 
 static HWND hWndParent;
 static int g_link_id;
+static HBRUSH g_static_brush;
 
 static struct msg_sequence *sequences[NUM_MSG_SEQUENCE];
 
@@ -161,6 +162,11 @@ static LRESULT WINAPI parent_wnd_proc(HWND hwnd, UINT message, WPARAM wParam, LP
 
     switch(message)
     {
+       case WM_CTLCOLORSTATIC:
+           if (!g_static_brush) break;
+           SetTextColor((HDC)wParam, RGB(255, 0, 0));
+           SetBkColor((HDC)wParam, RGB(0, 255, 0));
+           return (LRESULT)g_static_brush;
        case WM_NOTIFY:
        {
            NMLINK *nml = ((NMLINK *)lParam);
@@ -704,6 +710,50 @@ static void test_msaa(void)
     DestroyWindow(hwnd);
 }
 
+static void test_text_color(void)
+{
+    BITMAPINFO bmi = {{sizeof(BITMAPINFOHEADER), 150, -50, 1, 32, BI_RGB}};
+    unsigned int i, text = 0, other = 0;
+    HBITMAP bitmap, old_bitmap;
+    LOGFONTW lf = {0};
+    DWORD *bits;
+    HFONT font;
+    HWND hwnd;
+    HDC hdc;
+
+    hwnd = CreateWindowExW(0, WC_LINK, L"Text", WS_CHILD | WS_VISIBLE, 0, 0, 150, 50,
+            hWndParent, NULL, GetModuleHandleW(NULL), NULL);
+    ok(!!hwnd, "Failed to create the control.\n");
+    lf.lfHeight = -20;
+    lf.lfQuality = NONANTIALIASED_QUALITY;
+    wcscpy(lf.lfFaceName, L"Tahoma");
+    font = CreateFontIndirectW(&lf);
+    SendMessageW(hwnd, WM_SETFONT, (WPARAM)font, FALSE);
+
+    hdc = CreateCompatibleDC(NULL);
+    bitmap = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+    old_bitmap = SelectObject(hdc, bitmap);
+    g_static_brush = CreateSolidBrush(RGB(0, 255, 0));
+    SendMessageW(hwnd, WM_PRINTCLIENT, (WPARAM)hdc, PRF_CLIENT);
+
+    /* the colors set by the parent are used for the text */
+    GdiFlush();
+    for (i = 0; i < 150 * 50; i++)
+    {
+        if ((bits[i] & 0xffffff) == 0xff0000) text++;
+        else if ((bits[i] & 0xffffff) != 0x00ff00 && (bits[i] & 0xffffff)) other++;
+    }
+    ok(text > 20, "Got %u text pixels, %u in other colors.\n", text, other);
+
+    DeleteObject(g_static_brush);
+    g_static_brush = NULL;
+    SelectObject(hdc, old_bitmap);
+    DeleteObject(bitmap);
+    DeleteDC(hdc);
+    DestroyWindow(hwnd);
+    DeleteObject(font);
+}
+
 START_TEST(syslink)
 {
     ULONG_PTR ctx_cookie;
@@ -735,6 +785,7 @@ START_TEST(syslink)
     test_LM_GETIDEALHEIGHT();
     test_LM_GETIDEALSIZE();
     test_link_id();
+    test_text_color();
     test_msaa();
 
     uninit_winevent_hook();

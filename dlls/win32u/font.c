@@ -3755,6 +3755,14 @@ static UINT get_glyph_index_linked( struct gdi_font **font, UINT glyph )
     return 0;
 }
 
+/* directional formatting characters are never displayed */
+static BOOL is_bidi_control( UINT glyph )
+{
+    return (glyph >= 0x200e && glyph <= 0x200f) ||
+           (glyph >= 0x202a && glyph <= 0x202e) ||
+           (glyph >= 0x2066 && glyph <= 0x2069);
+}
+
 static DWORD get_glyph_outline( struct gdi_font *font, UINT glyph, UINT format,
                                 GLYPHMETRICS *gm_ret, ABC *abc_ret, DWORD buflen, void *buf,
                                 const MAT2 *mat )
@@ -3774,6 +3782,14 @@ static DWORD get_glyph_outline( struct gdi_font *font, UINT glyph, UINT format,
         /* TODO: Window also turns off tategaki for glyphs passed in by index
             if their unicode code points fall outside of the range that is
             rotated. */
+    }
+    else if (is_bidi_control( glyph ))
+    {
+        memset( &gm, 0, sizeof(gm) );
+        memset( &abc, 0, sizeof(abc) );
+        gm.gmBlackBoxX = gm.gmBlackBoxY = 1;
+        ret = format == GGO_METRICS;
+        goto done;
     }
     else
     {
