@@ -1,0 +1,113 @@
+# Arquitetura
+
+Como esta distribuição é montada, o que ela altera no Wine 12.0-rc2 e por quê.
+O histórico por versão está no `CHANGELOG.md`.
+
+## Visão geral
+
+```
+ Wine 1.0 Garrafas (winebottle-gui, GTK 4)
+            │ chama
+            ▼
+ winebottle (Bash) ── lê e grava ──► ~/.local/share/winebottles/NOME/
+            │                          ├─ bottle.conf   configurações
+            │ WINEPREFIX, WINEDEBUG…   └─ prefix/       prefixo do Wine
+            ▼
+ /opt/wine-1.0/bin/wine  ── inicia ──► programa do Windows
+            │                          wine-theme-picker.exe (lápis de temas)
+            ▼
+ DLLs do Wine (dlls/) ─► win32u + drivers ─► X11/Wayland, OpenGL/Vulkan
+```
+
+- O **`winebottle` é a única fonte de verdade**. A interface gráfica não guarda estado.
+- O pacote vive em `/opt/wine-1.0` e só cria comandos com sufixo (`wine-1.0`,
+  `winecfg-1.0`…), então convive com o Wine da distribuição.
+- A compilação é **WoW64**: 64 e 32 bits no mesmo prefixo, sem bibliotecas de 32 bits no
+  Linux.
+
+## Pastas
+
+| Caminho | Conteúdo |
+|---|---|
+| `wine/` | código-fonte; repositório Git |
+| `wine/tools/bottles/` | tudo o que não é do Wine original: garrafas, interface, seletor, pacote |
+| `wine/dist/` | pacotes `.deb` gerados, fora do Git; publicados em *Releases* |
+| `wine/.claude/skills/` | roteiro para agentes |
+| `build/` | árvore compilada, fora do Git; pode ser refeita |
+
+### `tools/bottles/`
+
+| Arquivo | Papel |
+|---|---|
+| `winebottle` | cria, configura e executa garrafas; `set_theme()`, `apply_preset()`, `bottle_env()`, `cmd_doctor()` |
+| `winebottle-gui` | aplicativo GTK 4 / libadwaita (Python) |
+| `wine-theme-picker.c` | lápis em cada janela que abre a paleta de temas; compilado pelo `build-deb.sh` |
+| `build-deb.sh` | instala numa pasta temporária, remove símbolos e gera o `.deb` |
+| `ntsync.conf` | carrega o módulo `ntsync` na inicialização |
+
+## Alterações no Wine
+
+### Temas
+
+O Wine não tem modo escuro para os controles clássicos. O tema `dark` desliga o Aero e
+grava uma paleta cinza em `Control Panel\Colors`, com cópia no `ThemeManager`, que o
+`uxtheme` restaura ao desativar um tema. O Aero Dark mantém o Aero, com imagens próprias.
+
+| Parte | Alteração |
+|---|---|
+| `win32u` | cores de sistema relidas após `WM_SYSCOLORCHANGE`; brushes e pens mudam de cor sem trocar o handle |
+| `uxtheme` | programas abertos recarregam o tema aplicado por outro processo |
+| `user32` | mantém o `uxtheme` carregado; campo de texto não rola antes de ter tamanho |
+| `comctl32`, `comctl32_v6` | controles atualizam as cores guardadas em `WM_THEMECHANGED` |
+| `aero.msstyles` | cor `Black` (Aero Dark) e imagens `black_*.bmp`, geradas por `make_black.py` |
+| `programs/winecfg` | 11 temas na página de aparência |
+
+### Microsoft 365 / Office
+
+| Parte | Alteração | Sem ela |
+|---|---|---|
+| `wintrust` | não escreve em memória já liberada | o serviço de instalação cai (erro 0-2035) |
+| `msxml3`, `libs/xml2` | esquemas UTF-16 e circulares, `\uXXXX`, XPath com prefixo e números negativos | erro 30175-45; parada em "Atualizando" |
+| `sppc`, `slc` | guardam, listam e removem licenças; **não ativam nada** | erro 30015-11 |
+| `appxdeploymentclient` | `IPackageManager6`, só "não implementado" | instalação incompleta |
+| `combase` | `CoRegisterActivationFilter` | falha ao abrir documentos |
+| `virtdisk` | não anuncia um disco virtual sem dados | Word fecha ao abrir documento |
+| `vcruntime140`, `kernel32`, `kernelbase` | funções que faltavam | módulos do Office não carregam |
+| `user32` | `CalculatePopupWindowPosition`, `InheritWindowMonitor` | exceção `0xc06d007f` |
+| `jscript` | objeto `Intl` (`intl.c`) | login de conta pessoal em branco |
+| `windows.web` | `HttpClient` e `HttpBaseProtocolFilter` (`http.c`) | Word fecha após 1 minuto conectado |
+| `d2d1` | `CreateSharedBitmap` herda as opções do bitmap de origem | grade do Excel preta |
+| `dxgi` | `Present1` com `DirtyRects` completa o quadro com o anterior | faixa e página do Word pretas |
+
+### Padrões do registro (`loader/wine.inf.in`)
+
+Valem para toda garrafa nova, e para as antigas após `wineboot -u`.
+
+| Valor | Motivo | Quando rever |
+|---|---|---|
+| Office `DisableHardwareAcceleration=1` | com aceleração, o Office usa texturas compartilhadas entre dispositivos | quando `GetSharedHandle` funcionar no `dxgi` |
+| Office `DisableOneAuth=1` | o login novo exige o gerenciador de contas do Windows | se o Wine passar a ter um, ou se o Office ignorar o valor |
+| `riched20=native,builtin` | programas que trazem a própria versão dependem dela | – |
+
+A Microsoft [não recomenda](https://learn.microsoft.com/microsoft-365/troubleshoot/administration/disabling-adal-wam-not-recommended)
+desligar a autenticação nova. Uma atualização do Office pode exigir outra solução.
+
+## Limites conhecidos no código
+
+- `windows.web`: as classes HTTP existem, mas toda requisição devolve `E_NOTIMPL`. Os
+  painéis do Office em React Native ficam sem rede.
+- `jscript`: `Intl` ignora o idioma e as opções pedidas; usa o idioma do usuário.
+- `dxgi`: os parâmetros de rolagem do `Present1` são ignorados.
+- `InheritWindowMonitor` e `FindPackagesByPackageFamily` são só esqueletos.
+
+Os atalhos deliberados estão marcados no código com `shortcut:`.
+
+## Próximos passos possíveis
+
+1. Excel: nome da planilha que não aparece na aba e blocos pretos ao lado da barra de
+   fórmulas. A causa ainda não foi investigada.
+2. Word: F12 mostra as teclas de atalho em vez de abrir o "Salvar como".
+3. Texturas compartilhadas entre dispositivos (`dxgi`/`wined3d`), para ligar a aceleração.
+4. Requisições reais em `windows.web`.
+5. Conferir o Office numa placa de vídeo real: as verificações até a 022 foram em tela
+   virtual.
