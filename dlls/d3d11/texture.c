@@ -534,6 +534,14 @@ static HRESULT STDMETHODCALLTYPE d3d11_texture2d_QueryInterface(ID3D11Texture2D 
         return S_OK;
     }
 
+    else if (IsEqualGUID(riid, &IID_IDXGIKeyedMutex)
+            && (texture->desc.MiscFlags & D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX))
+    {
+        *object = &texture->IDXGIKeyedMutex_iface;
+        IUnknown_AddRef((IUnknown *)*object);
+        return S_OK;
+    }
+
     TRACE("Forwarding to dxgi resource.\n");
 
     if (FAILED(hr = IUnknown_QueryInterface(texture->dxgi_resource, riid, object)))
@@ -959,6 +967,138 @@ static BOOL validate_texture2d_desc(const D3D11_TEXTURE2D_DESC *desc, D3D_FEATUR
     return TRUE;
 }
 
+/* IDXGIKeyedMutex methods */
+
+static inline struct d3d_texture2d *impl_from_IDXGIKeyedMutex(IDXGIKeyedMutex *iface)
+{
+    return CONTAINING_RECORD(iface, struct d3d_texture2d, IDXGIKeyedMutex_iface);
+}
+
+static HRESULT STDMETHODCALLTYPE d3d_texture2d_mutex_QueryInterface(IDXGIKeyedMutex *iface, REFIID iid, void **out)
+{
+    struct d3d_texture2d *texture = impl_from_IDXGIKeyedMutex(iface);
+
+    return ID3D11Texture2D_QueryInterface(&texture->ID3D11Texture2D_iface, iid, out);
+}
+
+static ULONG STDMETHODCALLTYPE d3d_texture2d_mutex_AddRef(IDXGIKeyedMutex *iface)
+{
+    struct d3d_texture2d *texture = impl_from_IDXGIKeyedMutex(iface);
+
+    return ID3D11Texture2D_AddRef(&texture->ID3D11Texture2D_iface);
+}
+
+static ULONG STDMETHODCALLTYPE d3d_texture2d_mutex_Release(IDXGIKeyedMutex *iface)
+{
+    struct d3d_texture2d *texture = impl_from_IDXGIKeyedMutex(iface);
+
+    return ID3D11Texture2D_Release(&texture->ID3D11Texture2D_iface);
+}
+
+static HRESULT STDMETHODCALLTYPE d3d_texture2d_mutex_SetPrivateData(IDXGIKeyedMutex *iface,
+        REFGUID guid, UINT data_size, const void *data)
+{
+    struct d3d_texture2d *texture = impl_from_IDXGIKeyedMutex(iface);
+
+    return ID3D11Texture2D_SetPrivateData(&texture->ID3D11Texture2D_iface, guid, data_size, data);
+}
+
+static HRESULT STDMETHODCALLTYPE d3d_texture2d_mutex_SetPrivateDataInterface(IDXGIKeyedMutex *iface,
+        REFGUID guid, const IUnknown *object)
+{
+    struct d3d_texture2d *texture = impl_from_IDXGIKeyedMutex(iface);
+
+    return ID3D11Texture2D_SetPrivateDataInterface(&texture->ID3D11Texture2D_iface, guid, object);
+}
+
+static HRESULT STDMETHODCALLTYPE d3d_texture2d_mutex_GetPrivateData(IDXGIKeyedMutex *iface,
+        REFGUID guid, UINT *data_size, void *data)
+{
+    struct d3d_texture2d *texture = impl_from_IDXGIKeyedMutex(iface);
+
+    return ID3D11Texture2D_GetPrivateData(&texture->ID3D11Texture2D_iface, guid, data_size, data);
+}
+
+static HRESULT STDMETHODCALLTYPE d3d_texture2d_mutex_GetDevice(IDXGIKeyedMutex *iface, REFIID iid, void **device)
+{
+    struct d3d_texture2d *texture = impl_from_IDXGIKeyedMutex(iface);
+
+    TRACE("iface %p, iid %s, device %p.\n", iface, debugstr_guid(iid), device);
+
+    return ID3D11Device5_QueryInterface(texture->device, iid, device);
+}
+
+static HRESULT STDMETHODCALLTYPE d3d_texture2d_mutex_GetParent(IDXGIKeyedMutex *iface, REFIID iid, void **parent)
+{
+    TRACE("iface %p, iid %s, parent %p.\n", iface, debugstr_guid(iid), parent);
+
+    return d3d_texture2d_mutex_GetDevice(iface, iid, parent);
+}
+
+/* Resources can't be opened by another device yet, so there is a single owner. */
+static HRESULT STDMETHODCALLTYPE d3d_texture2d_mutex_AcquireSync(IDXGIKeyedMutex *iface, UINT64 key, DWORD timeout)
+{
+    struct d3d_texture2d *texture = impl_from_IDXGIKeyedMutex(iface);
+    ULONGLONG start = GetTickCount64(), elapsed = 0;
+    HRESULT hr = S_OK;
+
+    TRACE("iface %p, key %s, timeout %lu.\n", iface, wine_dbgstr_longlong(key), timeout);
+
+    AcquireSRWLockExclusive(&texture->sync_lock);
+    if (texture->sync_acquired)
+    {
+        WARN("Already acquired.\n");
+        hr = DXGI_ERROR_INVALID_CALL;
+    }
+    while (hr == S_OK && (texture->sync_acquired || texture->sync_key != key))
+    {
+        if (timeout != INFINITE && (elapsed = GetTickCount64() - start) >= timeout)
+            hr = WAIT_TIMEOUT;
+        else
+            SleepConditionVariableSRW(&texture->sync_released, &texture->sync_lock,
+                    timeout == INFINITE ? INFINITE : timeout - elapsed, 0);
+    }
+    if (hr == S_OK)
+        texture->sync_acquired = TRUE;
+    ReleaseSRWLockExclusive(&texture->sync_lock);
+
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE d3d_texture2d_mutex_ReleaseSync(IDXGIKeyedMutex *iface, UINT64 key)
+{
+    struct d3d_texture2d *texture = impl_from_IDXGIKeyedMutex(iface);
+    HRESULT hr = E_FAIL;
+
+    TRACE("iface %p, key %s.\n", iface, wine_dbgstr_longlong(key));
+
+    AcquireSRWLockExclusive(&texture->sync_lock);
+    if (texture->sync_acquired)
+    {
+        texture->sync_acquired = FALSE;
+        texture->sync_key = key;
+        hr = S_OK;
+    }
+    ReleaseSRWLockExclusive(&texture->sync_lock);
+    WakeAllConditionVariable(&texture->sync_released);
+
+    return hr;
+}
+
+static const struct IDXGIKeyedMutexVtbl d3d_texture2d_mutex_vtbl =
+{
+    d3d_texture2d_mutex_QueryInterface,
+    d3d_texture2d_mutex_AddRef,
+    d3d_texture2d_mutex_Release,
+    d3d_texture2d_mutex_SetPrivateData,
+    d3d_texture2d_mutex_SetPrivateDataInterface,
+    d3d_texture2d_mutex_GetPrivateData,
+    d3d_texture2d_mutex_GetParent,
+    d3d_texture2d_mutex_GetDevice,
+    d3d_texture2d_mutex_AcquireSync,
+    d3d_texture2d_mutex_ReleaseSync,
+};
+
 HRESULT d3d_texture2d_create(struct d3d_device *device, const D3D11_TEXTURE2D_DESC *desc,
         struct wined3d_texture *wined3d_texture, const D3D11_SUBRESOURCE_DATA *data, struct d3d_texture2d **out)
 {
@@ -978,6 +1118,7 @@ HRESULT d3d_texture2d_create(struct d3d_device *device, const D3D11_TEXTURE2D_DE
 
     texture->ID3D11Texture2D_iface.lpVtbl = &d3d11_texture2d_vtbl;
     texture->ID3D10Texture2D_iface.lpVtbl = &d3d10_texture2d_vtbl;
+    texture->IDXGIKeyedMutex_iface.lpVtbl = &d3d_texture2d_mutex_vtbl;
     texture->refcount = 1;
     wined3d_mutex_lock();
     texture->desc = *desc;

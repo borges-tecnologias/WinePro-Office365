@@ -1884,6 +1884,29 @@ static BOOL write_source_to_registry( struct source *source )
     return TRUE;
 }
 
+/* DPI chosen by the user, which may be newer than the system DPI of this process */
+static UINT read_log_pixels(void)
+{
+    char buffer[offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data[sizeof(DWORD)])];
+    KEY_VALUE_PARTIAL_INFORMATION *value = (void *)buffer;
+    UINT dpi = 0;
+    HKEY hkey;
+
+    if ((hkey = reg_open_hkcu_key( "Control Panel\\Desktop" )))
+    {
+        if (query_reg_ascii_value( hkey, "LogPixels", value, sizeof(buffer) ) && value->Type == REG_DWORD)
+            dpi = *(const DWORD *)value->Data;
+        NtClose( hkey );
+    }
+    if (!dpi && (hkey = reg_open_ascii_key( config_key, "Software\\Fonts" )))  /* check fallback key */
+    {
+        if (query_reg_ascii_value( hkey, "LogPixels", value, sizeof(buffer) ) && value->Type == REG_DWORD)
+            dpi = *(const DWORD *)value->Data;
+        NtClose( hkey );
+    }
+    return dpi ? dpi : USER_DEFAULT_SCREEN_DPI;
+}
+
 static void add_source( const char *name, UINT state_flags, UINT dpi, void *param )
 {
     struct device_manager_ctx *ctx = param;
@@ -1910,7 +1933,8 @@ static void add_source( const char *name, UINT state_flags, UINT dpi, void *para
         source->id = 0;
         ctx->has_primary = TRUE;
     }
-    source->dpi = dpi;
+    /* drivers pass the system DPI of the process, don't let an old one undo a change */
+    source->dpi = dpi == system_dpi ? read_log_pixels() : dpi;
 
     /* Wine specific config key where source settings will be held, symlinked with the logically indexed config key */
     snprintf( source->path, sizeof(source->path), "%s\\%s\\Video\\%s\\Sources\\%s", config_keyA,
@@ -4483,6 +4507,18 @@ static void display_mode_changed( BOOL broadcast )
     }
 }
 
+/* apply a changed LogPixels to the monitors, return TRUE if there was one */
+BOOL update_monitors_dpi(void)
+{
+    struct source *primary;
+    UINT dpi;
+
+    if (!(primary = find_source( NULL ))) return FALSE;
+    dpi = primary->dpi;
+    source_release( primary );
+    return dpi != read_log_pixels() && update_display_cache( TRUE );
+}
+
 static LONG apply_display_settings( struct source *target, const DEVMODEW *devmode,
                                     HWND hwnd, DWORD flags, void *lparam )
 {
@@ -5788,7 +5824,6 @@ static DWORD_ENTRY( FONTSMOOTHINGORIENTATION, FE_FONTSMOOTHINGORIENTATIONRGB, DE
 static DWORD_ENTRY( FONTSMOOTHINGTYPE, FE_FONTSMOOTHINGSTANDARD, DESKTOP_KEY, "FontSmoothingType" );
 static DWORD_ENTRY( FOREGROUNDFLASHCOUNT, 3, DESKTOP_KEY, "ForegroundFlashCount" );
 static DWORD_ENTRY( FOREGROUNDLOCKTIMEOUT, 0, DESKTOP_KEY, "ForegroundLockTimeout" );
-static DWORD_ENTRY( LOGPIXELS, 0, DESKTOP_KEY, "LogPixels" );
 static DWORD_ENTRY( MOUSECLICKLOCKTIME, 1200, DESKTOP_KEY, "ClickLockTime" );
 static DWORD_ENTRY( AUDIODESC_LOCALE, 0, AUDIODESC_KEY, "Locale" );
 
@@ -6043,20 +6078,7 @@ void sysparams_init(void)
 
     config_key = reg_create_ascii_key( NULL, config_keyA, 0, NULL );
 
-    get_dword_entry( (union sysparam_all_entry *)&entry_LOGPIXELS, 0, &system_dpi, 0 );
-    if (!system_dpi)  /* check fallback key */
-    {
-        if ((hkey = reg_open_ascii_key( config_key, "Software\\Fonts" )))
-        {
-            char buffer[offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data[sizeof(DWORD)])];
-            KEY_VALUE_PARTIAL_INFORMATION *value = (void *)buffer;
-
-            if (query_reg_ascii_value( hkey, "LogPixels", value, sizeof(buffer) ) && value->Type == REG_DWORD)
-                system_dpi = *(const DWORD *)value->Data;
-            NtClose( hkey );
-        }
-    }
-    if (!system_dpi) system_dpi = USER_DEFAULT_SCREEN_DPI;
+    system_dpi = read_log_pixels();
 
     /* FIXME: what do the DpiScalingVer flags mean? */
     get_dword_entry( (union sysparam_all_entry *)&entry_DPISCALINGVER, 0, &dpi_scaling, 0 );

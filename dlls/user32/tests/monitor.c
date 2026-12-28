@@ -4315,6 +4315,97 @@ static void test_monitor_dpi(void)
     pSetThreadDpiAwarenessContext( old_ctx );
 }
 
+static void set_log_pixels( UINT dpi )
+{
+    LSTATUS status;
+    HKEY key;
+
+    status = RegOpenKeyExW( HKEY_CURRENT_USER, L"Control Panel\\Desktop", 0, KEY_SET_VALUE, &key );
+    ok( !status, "RegOpenKeyExW returned %lu\n", status );
+    if (dpi) status = RegSetValueExW( key, L"LogPixels", 0, REG_DWORD, (BYTE *)&dpi, sizeof(dpi) );
+    else status = RegDeleteValueW( key, L"LogPixels" );
+    ok( !status, "failed to set LogPixels, status %lu\n", status );
+    RegCloseKey( key );
+
+    SendMessageW( GetDesktopWindow(), WM_SETTINGCHANGE, 0, (LPARAM)L"LogPixels" );
+    flush_events();
+}
+
+/* Wine applies LogPixels to the running programs when the desktop window is told about it */
+static void test_log_pixels_change(void)
+{
+    WNDCLASSW cls =
+    {
+        .lpfnWndProc = test_monitor_dpi_wndproc,
+        .hInstance = GetModuleHandleW( NULL ),
+        .lpszClassName = L"WineLogPixels",
+    };
+    DPI_AWARENESS_CONTEXT old_ctx;
+    UINT system_dpi, dpi, new_dpi;
+    HWND monitor_hwnd, system_hwnd;
+    DWORD saved = 0, size = sizeof(saved);
+    RECT rect, expect;
+    POINT pt;
+
+    if (!winetest_platform_is_wine || !pSetThreadDpiAwarenessContext || !pGetDpiForWindow)
+    {
+        skip( "Wine specific LogPixels test\n" );
+        return;
+    }
+
+    RegGetValueW( HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"LogPixels", RRF_RT_REG_DWORD, NULL, &saved, &size );
+    system_dpi = pGetDpiForSystem();
+    new_dpi = system_dpi * 3 / 2;
+    RegisterClassW( &cls );
+
+    old_ctx = pSetThreadDpiAwarenessContext( DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 );
+    cbt_ctx = pGetThreadDpiAwarenessContext();
+    cbt_dpi = system_dpi;
+    monitor_hwnd = CreateWindowW( cls.lpszClassName, NULL, WS_POPUP | WS_VISIBLE, 60, 90, 200, 100, NULL, NULL, NULL, NULL );
+    pSetThreadDpiAwarenessContext( DPI_AWARENESS_CONTEXT_SYSTEM_AWARE );
+    cbt_ctx = pGetThreadDpiAwarenessContext();
+    system_hwnd = CreateWindowW( cls.lpszClassName, NULL, WS_POPUP | WS_VISIBLE, 300, 90, 200, 100, NULL, NULL, NULL, NULL );
+    pSetThreadDpiAwarenessContext( DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 );
+    flush_events();
+
+    dpichanged_count = 0;
+    set_log_pixels( new_dpi );
+
+    ok( dpichanged_count == 1, "got %u WM_DPICHANGED messages\n", dpichanged_count );
+    ok( dpichanged_dpis == MAKELONG( new_dpi, new_dpi ), "got dpis %#Ix\n", dpichanged_dpis );
+    SetRect( &expect, 60, 90, 360, 240 );
+    ok( EqualRect( &dpichanged_rect, &expect ), "got rect %s\n", wine_dbgstr_rect( &dpichanged_rect ) );
+    dpi = pGetDpiForWindow( monitor_hwnd );
+    ok( dpi == new_dpi, "got monitor aware window dpi %u\n", dpi );
+    dpi = pGetDpiForWindow( system_hwnd );
+    ok( dpi == system_dpi, "got system aware window dpi %u\n", dpi );
+
+    /* it's up to the program to resize the window */
+    GetWindowRect( monitor_hwnd, &rect );
+    SetRect( &expect, 60, 90, 260, 190 );
+    ok( EqualRect( &rect, &expect ), "got rect %s\n", wine_dbgstr_rect( &rect ) );
+    /* the other one is scaled, from the same corner */
+    GetWindowRect( system_hwnd, &rect );
+    SetRect( &expect, 300, 90, 600, 240 );
+    ok( EqualRect( &rect, &expect ), "got rect %s\n", wine_dbgstr_rect( &rect ) );
+    pt.x = 590;
+    pt.y = 230;
+    ok( WindowFromPoint( pt ) == system_hwnd, "got window %p\n", WindowFromPoint( pt ) );
+
+    set_log_pixels( saved );
+
+    ok( dpichanged_count == 2, "got %u WM_DPICHANGED messages\n", dpichanged_count );
+    ok( dpichanged_dpis == MAKELONG( system_dpi, system_dpi ), "got dpis %#Ix\n", dpichanged_dpis );
+    GetWindowRect( system_hwnd, &rect );
+    SetRect( &expect, 300, 90, 500, 190 );
+    ok( EqualRect( &rect, &expect ), "got rect %s\n", wine_dbgstr_rect( &rect ) );
+
+    DestroyWindow( system_hwnd );
+    DestroyWindow( monitor_hwnd );
+    UnregisterClassW( cls.lpszClassName, cls.hInstance );
+    pSetThreadDpiAwarenessContext( old_ctx );
+}
+
 START_TEST(monitor)
 {
     char** myARGV;
@@ -4342,6 +4433,7 @@ START_TEST(monitor)
     test_DisplayConfigSetDeviceInfo();
     test_EnumDisplayMonitors();
     test_monitor_dpi();
+    test_log_pixels_change();
     test_monitors();
     test_work_area();
     test_display_config();

@@ -27,6 +27,7 @@
 #include "winnls.h"
 #include "winreg.h"
 
+#include "sddl.h"
 #include "userenv.h"
 
 #include "wine/test.h"
@@ -457,6 +458,31 @@ static void test_get_user_profile_dir(void)
     CloseHandle( token );
 }
 
+static void test_app_container_sid(void)
+{
+    HRESULT (WINAPI *pDeriveAppContainerSidFromAppContainerName)( const WCHAR *, PSID * );
+    PSID sid;
+    char *str;
+    HRESULT hr;
+
+    pDeriveAppContainerSidFromAppContainerName = (void *)GetProcAddress( GetModuleHandleA( "userenv.dll" ),
+                                                                         "DeriveAppContainerSidFromAppContainerName" );
+    if (!pDeriveAppContainerSidFromAppContainerName)
+    {
+        win_skip( "DeriveAppContainerSidFromAppContainerName is not available\n" );
+        return;
+    }
+
+    hr = pDeriveAppContainerSidFromAppContainerName( L"Microsoft.WindowsCalculator_8wekyb3d8bbwe", &sid );
+    ok( hr == S_OK, "got %#lx\n", hr );
+    if (FAILED(hr)) return;
+    ok( ConvertSidToStringSidA( sid, &str ), "got error %lu\n", GetLastError() );
+    ok( !strcmp( str, "S-1-15-2-466767348-3739614953-2700836392-1801644223-4227750657-1087833535-2488631167" ),
+        "got %s\n", str );
+    LocalFree( str );
+    FreeSid( sid );
+}
+
 START_TEST(userenv)
 {
     pIsWow64Process = (void*)GetProcAddress(GetModuleHandleA("kernel32.dll"), "IsWow64Process");
@@ -464,4 +490,5 @@ START_TEST(userenv)
     test_create_env();
     test_get_profiles_dir();
     test_get_user_profile_dir();
+    test_app_container_sid();
 }

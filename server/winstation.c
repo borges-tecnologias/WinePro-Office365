@@ -666,6 +666,9 @@ DECL_HANDLER(set_winstation_monitors)
     if (size && (winstation->monitors = memdup( get_req_data(), size )))
         winstation->monitor_count = size / sizeof(*winstation->monitors);
 
+    LIST_FOR_EACH_ENTRY(desktop, &winstation->desktops, struct desktop, entry)
+        update_desktop_monitor_dpi( desktop );
+
     reply->serial = winstation->monitor_serial;
     release_object( winstation );
 }

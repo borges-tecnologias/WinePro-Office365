@@ -1,6 +1,6 @@
 # WinePro-Office365
 
-**Wine 1.0 (1.0-build-025)**
+**Wine 1.0 (1.0-build-026)**
 
 Uma distribuição pronta para uso do **Wine 12.0-rc2**, com um gerenciador de
 garrafas (*bottles*) no estilo do CrossOver: cada aplicativo do Windows pode
@@ -60,7 +60,7 @@ menu, backup e diagnóstico do sistema.
 Baixe o `.deb` em [Releases](https://github.com/borges-tecnologias/WinePro-Office365/releases) (Ubuntu 26.04, 64 bits) e instale:
 
 ```sh
-sudo apt install ./wine.1.0-build-025_Office_365_amd64.deb
+sudo apt install ./wine.1.0-build-026_Office_365_amd64.deb
 ```
 
 O pacote instala:
@@ -168,7 +168,7 @@ Wine* também aplica as mesmas paletas, nos dois sentidos.
 
 Com um programa aberto, clique nos **três pontinhos** na barra de título,
 ao lado dos botões da janela, para trocar o tema na hora, sem reabrir. Os botões **−** e **+** mudam a
-escala (DPI) de 10% em 10%, e ela vale para os programas abertos depois. O clique
+escala (DPI) de 10% em 10%, e ela vale na hora, também nos programas abertos (os antigos ficam nítidos ao reabrir). O clique
 direito encerra o botão.
 
 ## Desempenho

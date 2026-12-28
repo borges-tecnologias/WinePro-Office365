@@ -404,6 +404,8 @@ GraphDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
 		}
 		case PSN_APPLY: {
                     apply();
+                    /* the desktop window applies a new DPI to the running programs */
+                    SendMessageW(GetDesktopWindow(), WM_SETTINGCHANGE, 0, (LPARAM)L"LogPixels");
 		    SetWindowLongPtrW(hDlg, DWLP_MSGRESULT, PSNRET_NOERROR);
 		    break;
 		}

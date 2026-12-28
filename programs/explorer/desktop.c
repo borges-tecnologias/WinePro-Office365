@@ -822,7 +822,7 @@ static LRESULT WINAPI desktop_wnd_proc( HWND hwnd, UINT message, WPARAM wp, LPAR
     case WM_SETTINGCHANGE:
         if (wp == SPI_SETDESKWALLPAPER)
             SystemParametersInfoW( SPI_SETDESKWALLPAPER, 0, NULL, FALSE );
-        return 0;
+        break;
 
     case WM_PARENTNOTIFY:
         handle_parent_notify( (HWND)lp, wp );

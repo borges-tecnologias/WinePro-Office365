@@ -457,6 +457,7 @@ static void sync_parent_monitor_dpi( struct window *win )
 
 static void set_window_monitor_dpi( struct window *win )
 {
+    unsigned int old_dpi = win->shared->dpi;
     struct monitor_info *info;
     struct window *child;
 
@@ -469,8 +470,24 @@ static void set_window_monitor_dpi( struct window *win )
     }
     SHARED_WRITE_END;
 
+    if (is_desktop_window( win ))
+    {
+        LIST_FOR_EACH_ENTRY( child, &win->children, struct window, entry )
+            set_window_monitor_dpi( child );
+        return;
+    }
+
     LIST_FOR_EACH_ENTRY( child, &win->children, struct window, entry )
         sync_parent_monitor_dpi( child );
+
+    if (old_dpi && old_dpi != win->shared->dpi)
+        post_message( win->handle, WM_WINE_DPICHANGED, old_dpi, win->shared->dpi );
+}
+
+/* update the windows of a desktop after a change of the monitors */
+void update_desktop_monitor_dpi( struct desktop *desktop )
+{
+    if (desktop->top_window) set_window_monitor_dpi( desktop->top_window );
 }
 
 /* attach or detach the parent window thread input if necessary */

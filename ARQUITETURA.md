@@ -78,12 +78,29 @@ grava uma paleta cinza em `Control Panel\Colors`, com cópia no `ThemeManager`, 
 | `jscript` | objeto `Intl` (`intl.c`) | login de conta pessoal em branco |
 | `windows.web` | `HttpClient` e `HttpBaseProtocolFilter` (`http.c`) | Word fecha após 1 minuto conectado |
 | `d2d1` | `CreateSharedBitmap` herda as opções do bitmap de origem | grade do Excel preta |
+| `d2d1` | `D2D1_UNIT_MODE_PIXELS` ignora o DPI (`d2d_device_context_get_scale()`) | blocos pretos no Excel fora de 100% |
 | `dxgi` | `Present1` com `DirtyRects` completa o quadro com o anterior | faixa e página do Word pretas |
 | `urlmon` | libera o filtro MIME ao soltar o fluxo | arquivo preso; atualização falha com 30015 |
 | `rstrtmgr` | Restart Manager: lista e fecha programas; só reinicia serviços | atualização falha com 30147-26 se houver Office aberto |
 | `ntdll` | `RtlValidRelativeSecurityDescriptor` com a lógica certa | registro virtual do Office vazio; idioma não instala |
 | `server`, `services`, `wtsapi32` | serviços na sessão 0; estação de janelas buscada na sessão do processo | pedido "Salve o seu trabalho" invisível |
 | `comctl32_v6`, `win32u` | `SysLink` respeita a cor do programa; caracteres de direção não aparecem | mensagens do instalador ilegíveis |
+
+### Escala ao vivo
+
+Quem muda `LogPixels` envia `WM_SETTINGCHANGE` à janela da área de trabalho (`explorer`).
+Ela chama `update_monitors_dpi()` (`win32u/sysparams.c`), e o servidor troca o DPI de
+todas as janelas de uma vez (`update_desktop_monitor_dpi()`). Cada janela recebe
+`WM_WINE_DPICHANGED`: as que acompanham o monitor ganham `WM_DPICHANGED`; as outras são
+ampliadas. Só gravar o registro não basta: `wine-theme-picker.exe apply-dpi` envia o aviso.
+
+### Firefox
+
+| Parte | Alteração |
+|---|---|
+| `d3d11` | `IDXGIKeyedMutex` em `d3d_texture2d`, só com `D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX` |
+| `userenv`, `kernelbase` | identificador de "app container"; o registro dele não é implementado |
+| `dwrite` | `get_fontface_table()` protegida contra uso simultâneo |
 
 ### Padrões do registro (`loader/wine.inf.in`)
 
@@ -110,8 +127,8 @@ Os atalhos deliberados estão marcados no código com `shortcut:`.
 
 ## Próximos passos possíveis
 
-1. Excel: nome da planilha que não aparece na aba e blocos pretos ao lado da barra de
-   fórmulas. A causa ainda não foi investigada.
+1. Excel fora de 100%: nome da planilha que não aparece na aba. O texto chega branco à
+   `d2d1` também em 100%, onde aparece escuro; falta achar quem desenha o texto escuro.
 2. Word: F12 mostra as teclas de atalho em vez de abrir o "Salvar como".
 3. Texturas compartilhadas entre dispositivos (`dxgi`/`wined3d`), para ligar a aceleração.
 4. Requisições reais em `windows.web`.

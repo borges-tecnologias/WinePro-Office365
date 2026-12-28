@@ -1959,6 +1959,7 @@ BOOL get_window_rects( HWND hwnd, enum coords_relative relative, struct window_r
     {
         UINT window_dpi = get_dpi_for_window( hwnd );
         *rects = win->rects;
+        if (!dpi) dpi = get_win_monitor_dpi( hwnd );
 
         switch (relative)
         {
@@ -2188,6 +2189,8 @@ static RECT get_visible_rect( HWND hwnd, BOOL shaped, UINT style, UINT ex_style,
     UINT style_mask, ex_style_mask;
     RECT visible_rect, rect = {0};
 
+    /* the non-client area of monitor aware windows has the system DPI, see handle_nc_calc_size */
+    if (NTUSER_DPI_CONTEXT_IS_MONITOR_AWARE( get_window_dpi_awareness_context( hwnd ))) dpi = system_dpi;
     if (get_present_rect( hwnd, &rect, get_thread_dpi() )) return rect;
     if (IsRectEmpty( &rects->window ) || EqualRect( &rects->window, &rects->client ) || shaped || !decorated_mode) return rects->window;
     if (!user_driver->pGetWindowStyleMasks( hwnd, style, ex_style, &style_mask, &ex_style_mask )) return rects->window;
@@ -5038,6 +5041,39 @@ void update_window_state( HWND hwnd )
     apply_window_pos( hwnd, 0, swp_flags, surface, &new_rects, valid_rects );
     if (surface) window_surface_release( surface );
 
+    set_thread_dpi_awareness_context( context );
+}
+
+/* the effective DPI of the monitor of a toplevel window has changed */
+void window_dpi_changed( HWND hwnd, UINT old_dpi, UINT new_dpi )
+{
+    UINT window_context = get_window_dpi_awareness_context( hwnd ), context;
+    DWORD style = get_window_long( hwnd, GWL_STYLE );
+    struct window_rects rects;
+    RECT rect;
+
+    context = set_thread_dpi_awareness_context( window_context );
+    get_window_rects( hwnd, COORDS_SCREEN, &rects, get_thread_dpi() );
+    rect = rects.window;
+
+    if (NTUSER_DPI_CONTEXT_IS_MONITOR_AWARE( window_context ))
+    {
+        /* suggest a new size to the program, which has to scale itself */
+        if (!(style & (WS_MAXIMIZE | WS_MINIMIZE)))
+        {
+            rect.right = rect.left + muldiv( rect.right - rect.left, new_dpi, old_dpi );
+            rect.bottom = rect.top + muldiv( rect.bottom - rect.top, new_dpi, old_dpi );
+        }
+        send_message( hwnd, WM_DPICHANGED, MAKELONG( new_dpi, new_dpi ), (LPARAM)&rect );
+    }
+    else if (!(style & (WS_MAXIMIZE | WS_MINIMIZE | WS_CHILD)))
+    {
+        /* the window is scaled together with its position, keep its visible corner in the same place */
+        OffsetRect( &rect, muldiv( rects.visible.left, old_dpi, new_dpi ) - rects.visible.left,
+                    muldiv( rects.visible.top, old_dpi, new_dpi ) - rects.visible.top );
+        NtUserSetWindowPos( hwnd, 0, rect.left, rect.top, 0, 0,
+                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
+    }
     set_thread_dpi_awareness_context( context );
 }
 

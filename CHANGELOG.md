@@ -5,6 +5,37 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 ## [Não lançado]
 
+## [1.0-build-026] - 2026-12-28
+
+Baseada no Wine **12.0-rc2** (commit `2ec53b8025b`).
+
+### Adicionado
+
+- **A escala (DPI) muda na hora**, com os programas abertos, pelo **−** e **+** da
+  paleta, pelo aplicativo de garrafas, por `winebottle set NOME dpi` e pelo
+  `winecfg`. Programas modernos (Office, Firefox) se redesenham nítidos; os antigos
+  são ampliados e ficam nítidos ao reabrir.
+
+### Corrigido
+
+- **O Firefox fechava ao abrir.** Eram três faltas no Wine e uma corrida:
+  - `d3d11`: `IDXGIKeyedMutex` nas texturas compartilhadas;
+  - `userenv`: `DeriveAppContainerSidFromAppContainerName`;
+  - `kernelbase`: `AppContainerRegisterSid` e `AppContainerUnregisterSid`, que só
+    respondem "não implementado";
+  - `dwrite`: duas threads podiam carregar a mesma tabela da fonte ao mesmo tempo.
+- **Excel com blocos pretos no lugar do `fx` e das setas** em escala diferente de
+  100%: a `d2d1` ignorava `D2D1_UNIT_MODE_PIXELS` na matriz, no recorte e no texto.
+- `win32u`: `WM_DPICHANGED` leva o retângulo sugerido também entre processos.
+
+### Problemas conhecidos
+
+- Excel: o nome da planilha não aparece na aba em escala diferente de 100%, e um
+  retângulo claro pode sobrar no fim da barra de fórmulas ao mudar a escala.
+- Firefox: sem o isolamento por "app container" do Windows, que o Wine não tem.
+- Firefox: os ícones de minimizar, maximizar e fechar aparecem como quadradinhos, e
+  os balões têm cantos pretos.
+
 ## [1.0-build-025] - 2026-12-28
 
 Baseada no Wine **12.0-rc2** (commit `2ec53b8025b`).

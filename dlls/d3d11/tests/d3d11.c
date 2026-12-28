@@ -35572,7 +35572,21 @@ static void test_shared_resource(D3D_FEATURE_LEVEL feature_level)
         keyed_mutex = NULL;
         hr = ID3D11Texture2D_QueryInterface(tex, &IID_IDXGIKeyedMutex, (void **)&keyed_mutex);
         if (desc.MiscFlags & D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX)
-            todo_wine ok(hr == S_OK, "got %#lx.\n", hr);
+        {
+            ok(hr == S_OK, "got %#lx.\n", hr);
+            hr = IDXGIKeyedMutex_AcquireSync(keyed_mutex, 1, 0);
+            ok(hr == WAIT_TIMEOUT, "got %#lx.\n", hr);
+            hr = IDXGIKeyedMutex_AcquireSync(keyed_mutex, 0, 0);
+            ok(hr == S_OK, "got %#lx.\n", hr);
+            hr = IDXGIKeyedMutex_ReleaseSync(keyed_mutex, 1);
+            ok(hr == S_OK, "got %#lx.\n", hr);
+            hr = IDXGIKeyedMutex_AcquireSync(keyed_mutex, 0, 0);
+            ok(hr == WAIT_TIMEOUT, "got %#lx.\n", hr);
+            hr = IDXGIKeyedMutex_AcquireSync(keyed_mutex, 1, 0);
+            ok(hr == S_OK, "got %#lx.\n", hr);
+            hr = IDXGIKeyedMutex_ReleaseSync(keyed_mutex, 0);
+            ok(hr == S_OK, "got %#lx.\n", hr);
+        }
         else
             ok(hr == E_NOINTERFACE, "got %#lx.\n", hr);
 

@@ -1562,3 +1562,23 @@ done:
     }
     return set_ntstatus( status );
 }
+
+/******************************************************************************
+ * AppContainerRegisterSid    (kernelbase.@)
+ *
+ * There are no app containers, so let programs know and use something else.
+ */
+HRESULT WINAPI AppContainerRegisterSid( PSID sid, const WCHAR *moniker, const WCHAR *display_name )
+{
+    FIXME( "%s, %s, %s: stub\n", debugstr_sid(sid), debugstr_w(moniker), debugstr_w(display_name) );
+    return E_NOTIMPL;
+}
+
+/******************************************************************************
+ * AppContainerUnregisterSid    (kernelbase.@)
+ */
+HRESULT WINAPI AppContainerUnregisterSid( PSID sid )
+{
+    FIXME( "%s: stub\n", debugstr_sid(sid) );
+    return E_NOTIMPL;
+}

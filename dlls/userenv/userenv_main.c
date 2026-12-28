@@ -28,6 +28,7 @@
 #include "winnls.h"
 #include "sddl.h"
 #include "objbase.h"
+#include "bcrypt.h"
 #include "userenv.h"
 #include "lmcons.h"
 
@@ -724,4 +725,35 @@ HRESULT WINAPI CreateAppContainerProfile(PCWSTR container_name, PCWSTR display_n
           debugstr_w(description), capabilities, capability_count, container_sid);
 
     return E_NOTIMPL;
+}
+
+/******************************************************************************
+ *              DeriveAppContainerSidFromAppContainerName  (USERENV.@)
+ *
+ * The SID is made of the start of the SHA-256 of the lower case name.
+ */
+HRESULT WINAPI DeriveAppContainerSidFromAppContainerName( PCWSTR name, PSID *sid )
+{
+    static SID_IDENTIFIER_AUTHORITY authority = { SECURITY_APP_PACKAGE_AUTHORITY };
+    NTSTATUS status;
+    DWORD hash[8];
+    WCHAR *lower;
+    int len;
+
+    TRACE( "(%s, %p)\n", debugstr_w(name), sid );
+
+    if (!name || !*name || !sid) return E_INVALIDARG;
+
+    len = lstrlenW( name );
+    if (!(lower = malloc( len * sizeof(WCHAR) ))) return E_OUTOFMEMORY;
+    LCMapStringEx( LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, name, len, lower, len, NULL, NULL, 0 );
+    status = BCryptHash( BCRYPT_SHA256_ALG_HANDLE, NULL, 0, (UCHAR *)lower, len * sizeof(WCHAR),
+                         (UCHAR *)hash, sizeof(hash) );
+    free( lower );
+    if (status) return HRESULT_FROM_NT( status );
+
+    if (!AllocateAndInitializeSid( &authority, SECURITY_APP_PACKAGE_RID_COUNT, SECURITY_APP_PACKAGE_BASE_RID,
+                                   hash[0], hash[1], hash[2], hash[3], hash[4], hash[5], hash[6], sid ))
+        return HRESULT_FROM_WIN32( GetLastError() );
+    return S_OK;
 }

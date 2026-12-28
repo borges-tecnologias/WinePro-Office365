@@ -136,7 +136,14 @@ struct d3d_texture2d
 {
     ID3D11Texture2D ID3D11Texture2D_iface;
     ID3D10Texture2D ID3D10Texture2D_iface;
+    IDXGIKeyedMutex IDXGIKeyedMutex_iface;
     LONG refcount;
+
+    /* for D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX */
+    SRWLOCK sync_lock;
+    CONDITION_VARIABLE sync_released;
+    BOOL sync_acquired;
+    UINT64 sync_key;
 
     IUnknown *dxgi_resource;
     struct wined3d_texture *wined3d_texture;

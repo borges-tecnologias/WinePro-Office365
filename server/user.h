@@ -152,6 +152,7 @@ extern int is_region_equal( const struct region *region1, const struct region *r
 extern void get_region_extents( const struct region *region, struct rectangle *rect );
 extern void offset_region( struct region *region, int x, int y );
 extern void mirror_region( const struct rectangle *client_rect, struct region *region );
+extern void update_desktop_monitor_dpi( struct desktop *desktop );
 extern void scale_region( struct region *region, unsigned int dpi_from, unsigned int dpi_to );
 extern struct region *copy_region( struct region *dst, const struct region *src );
 extern struct region *intersect_region( struct region *dst, const struct region *src1,

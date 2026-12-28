@@ -1,6 +1,7 @@
 EXTRADEFS = -D_USERENV_
 MODULE    = userenv.dll
 IMPORTS   = advapi32
+DELAYIMPORTS = bcrypt
 IMPORTLIB = userenv
 
 SOURCES = \

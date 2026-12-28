@@ -11263,7 +11263,13 @@ static void test_unit_mode(BOOL d3d11)
 {
     struct d2d1_test_context ctx;
     ID2D1DeviceContext *context;
+    ID2D1SolidColorBrush *brush;
+    struct resource_readback rb;
     D2D1_UNIT_MODE unit_mode;
+    D2D1_COLOR_F color;
+    D2D1_RECT_F rect;
+    DWORD colour;
+    HRESULT hr;
 
     if (!init_test_context(&ctx, d3d11))
         return;
@@ -11285,6 +11291,42 @@ static void test_unit_mode(BOOL d3d11)
     unit_mode = ID2D1DeviceContext_GetUnitMode(context);
     ok(unit_mode == D2D1_UNIT_MODE_PIXELS, "Got unexpected unit mode %#x.\n", unit_mode);
 
+    /* The DPI is ignored when drawing in pixels. */
+    ID2D1DeviceContext_SetDpi(context, 192.0f, 192.0f);
+    set_color(&color, 1.0f, 0.0f, 0.0f, 1.0f);
+    hr = ID2D1DeviceContext_CreateSolidColorBrush(context, &color, NULL, &brush);
+    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
+
+    ID2D1DeviceContext_BeginDraw(context);
+    set_color(&color, 0.0f, 0.0f, 1.0f, 1.0f);
+    ID2D1DeviceContext_Clear(context, &color);
+    set_rect(&rect, 100.0f, 100.0f, 200.0f, 200.0f);
+    ID2D1DeviceContext_FillRectangle(context, &rect, (ID2D1Brush *)brush);
+    set_rect(&rect, 20.0f, 300.0f, 60.0f, 340.0f);
+    ID2D1DeviceContext_PushAxisAlignedClip(context, &rect, D2D1_ANTIALIAS_MODE_ALIASED);
+    set_rect(&rect, 0.0f, 0.0f, 640.0f, 480.0f);
+    ID2D1DeviceContext_FillRectangle(context, &rect, (ID2D1Brush *)brush);
+    ID2D1DeviceContext_PopAxisAlignedClip(context);
+    ID2D1DeviceContext_SetUnitMode(context, D2D1_UNIT_MODE_DIPS);
+    set_rect(&rect, 200.0f, 25.0f, 225.0f, 50.0f);
+    ID2D1DeviceContext_FillRectangle(context, &rect, (ID2D1Brush *)brush);
+    hr = ID2D1DeviceContext_EndDraw(context, NULL, NULL);
+    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
+
+    get_surface_readback(&ctx, &rb);
+    colour = get_readback_colour(&rb, 110, 110);
+    ok(colour == 0xffff0000, "Got unexpected colour %#lx.\n", colour);
+    colour = get_readback_colour(&rb, 210, 210);
+    ok(colour == 0xff0000ff, "Got unexpected colour %#lx.\n", colour);
+    colour = get_readback_colour(&rb, 40, 320);
+    ok(colour == 0xffff0000, "Got unexpected colour %#lx.\n", colour);
+    colour = get_readback_colour(&rb, 70, 320);
+    ok(colour == 0xff0000ff, "Got unexpected colour %#lx.\n", colour);
+    colour = get_readback_colour(&rb, 410, 60);
+    ok(colour == 0xffff0000, "Got unexpected colour %#lx.\n", colour);
+    release_resource_readback(&rb);
+
+    ID2D1SolidColorBrush_Release(brush);
     release_test_context(&ctx);
 }
 

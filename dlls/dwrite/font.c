@@ -681,22 +681,24 @@ static HRESULT set_cached_glyph_metrics(struct dwrite_fontface *fontface, UINT16
     return S_OK;
 }
 
-const void* get_fontface_table(IDWriteFontFace5 *fontface, UINT32 tag, struct dwrite_fonttable *table)
+const void* get_fontface_table(IDWriteFontFace5 *iface, UINT32 tag, struct dwrite_fonttable *table)
 {
+    struct dwrite_fontface *fontface = impl_from_IDWriteFontFace5(iface);
     HRESULT hr;
 
-    if (table->data || !table->exists)
-        return table->data;
-
-    table->exists = FALSE;
-    hr = IDWriteFontFace5_TryGetFontTable(fontface, tag, (const void **)&table->data, &table->size, &table->context,
-        &table->exists);
-    if (FAILED(hr) || !table->exists) {
-        TRACE("Font does not have %s table\n", debugstr_fourcc(tag));
-        return NULL;
+    /* Tables are loaded on first use, possibly from several threads at once. */
+    EnterCriticalSection(&fontface->cs);
+    if (!table->data && table->exists)
+    {
+        table->exists = FALSE;
+        hr = IDWriteFontFace5_TryGetFontTable(iface, tag, (const void **)&table->data, &table->size, &table->context,
+                &table->exists);
+        if (FAILED(hr) || !table->exists)
+            TRACE("Font does not have %s table\n", debugstr_fourcc(tag));
     }
+    LeaveCriticalSection(&fontface->cs);
 
-    return table->data;
+    return table->exists ? table->data : NULL;
 }
 
 static void init_font_prop_vec(DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STRETCH stretch, DWRITE_FONT_STYLE style,

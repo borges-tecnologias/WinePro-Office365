@@ -857,6 +857,7 @@ static BOOL unpack_message( HWND hwnd, UINT message, WPARAM *wparam, LPARAM *lpa
     }
     case WM_SIZING:
     case WM_MOVING:
+    case WM_DPICHANGED:
         minsize = sizeof(RECT);
         if (!get_buffer_space( buffer, sizeof(RECT), buffer_size )) return FALSE;
         break;
@@ -1241,6 +1242,7 @@ static size_t pack_message( HWND hwnd, UINT message, WPARAM wparam, LPARAM lpara
     }
     case WM_SIZING:
     case WM_MOVING:
+    case WM_DPICHANGED:
         push_data( data, (RECT *)lparam, sizeof(RECT) );
         return sizeof(RECT);
     case WM_MDICREATE:
@@ -1414,6 +1416,7 @@ static void pack_reply( HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam,
     case CB_GETDROPPEDCONTROLRECT:
     case WM_SIZING:
     case WM_MOVING:
+    case WM_DPICHANGED:
         push_data( data, (RECT *)lparam, sizeof(RECT) );
         break;
     case EM_GETLINE:
@@ -1557,6 +1560,7 @@ static void unpack_reply( HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam,
     case LB_GETITEMRECT:
     case WM_SIZING:
     case WM_MOVING:
+    case WM_DPICHANGED:
         memcpy( (RECT *)lparam, buffer, min( sizeof(RECT), size ));
         break;
     case EM_GETLINE:
@@ -1767,6 +1771,7 @@ size_t user_message_size( HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam,
         break;
     case WM_SIZING:
     case WM_MOVING:
+    case WM_DPICHANGED:
     case EM_GETRECT:
     case LB_GETITEMRECT:
     case CB_GETDROPPEDCONTROLRECT:
@@ -2056,6 +2061,7 @@ static void copy_user_result( void *buffer, size_t size, LRESULT result, UINT me
         }
     case WM_SIZING:
     case WM_MOVING:
+    case WM_DPICHANGED:
     case EM_GETRECT:
     case EM_SETRECT:
     case EM_SETRECTNP:
@@ -2268,6 +2274,9 @@ static LRESULT handle_internal_message( HWND hwnd, UINT msg, WPARAM wparam, LPAR
     }
     case WM_WINE_UPDATEWINDOWSTATE:
         update_window_state( hwnd );
+        return 0;
+    case WM_WINE_DPICHANGED:
+        window_dpi_changed( hwnd, wparam, lparam );
         return 0;
     case WM_WINE_SWAPCHAIN_CREATE:
         return create_opengl_swapchain( hwnd, (HWND)wparam );

@@ -6,7 +6,7 @@
  * that follows the window on a timer. Clicking the button opens a
  * palette with the themes, applied immediately (system colors +
  * ThemeManager + WinRT flags), the same way winecfg / winebottle do,
- * and the DPI, which programs read when they start. A changed DPI is
+ * and the DPI, which the desktop window applies at once. A changed DPI is
  * also printed on stdout, for winebottle. Right-click a button to exit.
  *
  * Built with MinGW (x86_64-w64-mingw32-gcc) by build-deb.sh and
@@ -408,6 +408,13 @@ static int current_dpi(void)
     return dpi;
 }
 
+/* The desktop window applies the new scale to the running programs. */
+static void apply_dpi(void)
+{
+    SendMessageTimeoutW(GetDesktopWindow(), WM_SETTINGCHANGE, 0, (LPARAM)L"LogPixels",
+                        SMTO_ABORTIFHUNG, 5000, NULL);
+}
+
 /* Next multiple of 10% in that direction. */
 static void step_dpi(int dir)
 {
@@ -426,6 +433,7 @@ static void step_dpi(int dir)
         return;
     len = snprintf(line, sizeof(line), "%d\n", dpi);
     WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), line, len, &written, NULL);
+    apply_dpi();
 }
 
 static BOOL is_own_window(HWND hwnd)
@@ -506,7 +514,7 @@ static BOOL place_in_title(Tracked *t)
 static void place_button(Tracked *t)
 {
     RECT cr, wr;
-    POINT pt = { 0, 0 }, pos = { S(MARGIN) + GetSystemMetrics(SM_CXVSCROLL), S(MARGIN) };
+    POINT pt = { 0, 0 }, pos = { S(MARGIN) + GetSystemMetricsForDpi(SM_CXVSCROLL, g_dpi), S(MARGIN) };
     SIZE frame;
     struct x11drv_escape_title_info info;
 
@@ -530,7 +538,7 @@ static void place_button(Tracked *t)
     /* Programs that draw their own title bar (Office) have their buttons
      * in that corner. There is no way to ask where they end.
      * shortcut: fixed width, upgrade if a program has a wider bar */
-    if (frame.cy < GetSystemMetrics(SM_CYCAPTION) / 2)
+    if (frame.cy < GetSystemMetricsForDpi(SM_CYCAPTION, g_dpi) / 2)
     {
         BOOL main_window = GetWindowLongW(t->target, GWL_STYLE) & WS_MAXIMIZEBOX;
         pos.x = S(main_window ? 300 : 120);
@@ -630,6 +638,7 @@ static void scan_windows(void)
     static HWND last_active;
     static unsigned int ticks;
     HWND active = GetForegroundWindow();
+    UINT dpi = GetDpiForWindow(GetDesktopWindow());
     int i;
 
     /* Without a window manager, activating a program raises it above our
@@ -640,6 +649,12 @@ static void scan_windows(void)
     last_active = active;
 
     EnumWindows(scan_enum, 0);
+    /* An open popup keeps its size, or its buttons would run from the mouse. */
+    if (dpi && dpi != g_dpi && !g_popup)
+    {
+        g_dpi = dpi;
+        for (i = 0; i < g_tracked_count; i++) DestroyWindow(g_tracked[i].btn);
+    }
     /* Drop buttons that are gone, or whose target is. */
     for (i = g_tracked_count - 1; i >= 0; i--)
     {
@@ -812,7 +827,7 @@ static void paint_popup(HDC hdc)
     }
     SetTextColor(hdc, RGB(170, 170, 175));
     SetRect(&r, 0, S(y + DPI_H), S(POP_W), S(y + DPI_H + HINT_H));
-    DrawTextW(hdc, L"A escala vale para os programas abertos depois", -1, &r,
+    DrawTextW(hdc, L"Programas antigos ficam nítidos ao reabrir", -1, &r,
               DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     SelectObject(hdc, font);
     SetTextColor(hdc, RGB(235, 235, 235));
@@ -999,14 +1014,22 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR cmd, int show)
     HANDLE mutex;
     MSG msg;
 
-    (void)hPrev; (void)cmd; (void)show;
+    (void)hPrev; (void)show;
+
+    if (!lstrcmpW(cmd, L"apply-dpi")) /* winebottle changed the registry */
+    {
+        apply_dpi();
+        return 0;
+    }
 
     mutex = CreateMutexW(NULL, TRUE, L"WineThemePicker");
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS)
         return 0;
 
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
-    g_dpi = GetDpiForSystem();
+    /* the positions given to the X server are in physical pixels */
+    /* set on the thread, the HIGHDPIAWARE layer of winebottle overrides the process */
+    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    g_dpi = GetDpiForWindow(GetDesktopWindow());
 
     memset(&wc, 0, sizeof(wc));
     wc.lpfnWndProc = ButtonProc;

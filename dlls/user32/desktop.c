@@ -84,6 +84,7 @@ LRESULT WINAPI DesktopWndProcA( HWND hwnd, UINT message, WPARAM wParam, LPARAM l
     case WM_NCCALCSIZE:
     case WM_PARENTNOTIFY:
     case WM_DISPLAYCHANGE:
+    case WM_SETTINGCHANGE:
         return NtUserMessageCall( hwnd, message, wParam, lParam, 0, NtUserDesktopWindowProc, TRUE );
 
     default:
@@ -104,6 +105,7 @@ LRESULT WINAPI DesktopWndProcW( HWND hwnd, UINT message, WPARAM wParam, LPARAM l
     case WM_NCCALCSIZE:
     case WM_PARENTNOTIFY:
     case WM_DISPLAYCHANGE:
+    case WM_SETTINGCHANGE:
         return NtUserMessageCall( hwnd, message, wParam, lParam, 0, NtUserDesktopWindowProc, FALSE );
 
     default:

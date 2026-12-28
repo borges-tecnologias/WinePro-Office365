@@ -3013,6 +3013,19 @@ LRESULT default_window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, 
     return result;
 }
 
+/* invalidate and update toplevel window positions for the new display settings */
+static void update_toplevel_windows( HWND desktop )
+{
+    HWND *children = list_window_children( desktop );
+
+    for (int i = 0; children && children[i]; i++)
+    {
+        NtUserRedrawWindow( children[i], NULL, 0, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN );
+        update_window_state( children[i] );
+    }
+    free( children );
+}
+
 LRESULT desktop_window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, BOOL ansi )
 {
     static const WCHAR wine_display_device_guidW[] =
@@ -3048,8 +3061,6 @@ LRESULT desktop_window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, 
     case WM_DISPLAYCHANGE:
     {
         static RECT virtual_rect = {INT_MIN,INT_MIN,INT_MAX,INT_MAX};
-        HWND *children;
-
         RECT new_rect = get_virtual_screen_rect( 0, MDT_DEFAULT ), old_rect = virtual_rect;
         UINT context, flags = 0;
 
@@ -3070,17 +3081,13 @@ LRESULT desktop_window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, 
                             flags | SWP_NOZORDER | SWP_NOACTIVATE | SWP_DEFERERASE );
         NtUserSetThreadDpiAwarenessContext( context );
 
-        /* invalidate and update toplevel window positions for the new display settings */
-        children = list_window_children( hwnd );
-        for (int i = 0; children && children[i]; i++)
-        {
-            NtUserRedrawWindow( children[i], NULL, 0, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN );
-            update_window_state( children[i] );
-        }
-        free( children );
-
+        update_toplevel_windows( hwnd );
         return 0;
     }
+    case WM_SETTINGCHANGE:
+        /* Wine specific: whoever changes LogPixels tells the desktop window to apply it */
+        if (update_monitors_dpi()) update_toplevel_windows( hwnd );
+        return 0;
     default:
         if (msg >= WM_USER && hwnd == get_desktop_window())
             return user_driver->pDesktopWindowProc( hwnd, msg, wparam, lparam );
