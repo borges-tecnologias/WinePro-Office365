@@ -25,6 +25,7 @@ Tela principal do documento
 <img width="3440" height="1440" alt="image" src="https://github.com/user-attachments/assets/0908cac3-3d26-47c5-b926-07694c9cae57" />
 
 
+Descrição:
 
 **Wine 1.0 (1.0-build-023)**
 
