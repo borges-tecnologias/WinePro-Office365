@@ -41,7 +41,7 @@ menu, backup e diagnóstico do sistema.
 
 ### Escolha do tema, no canto de cada janela
 
-<img width="579" height="572" alt="image" src="https://github.com/user-attachments/assets/e3ab2149-8b5f-4ab0-95fc-ad37eff11929" />
+<img width="579" height="572" alt="Paleta com os onze temas e o ajuste de escala, aberta pelo botão de três pontinhos" src="https://github.com/user-attachments/assets/e3ab2149-8b5f-4ab0-95fc-ad37eff11929" />
 
 ### Novo documento
 
