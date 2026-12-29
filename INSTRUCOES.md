@@ -114,6 +114,9 @@ git push origin main
 gh release create v1.0-build-NNN dist/ARQUIVO.deb --target main --title "..." --notes "..."
 ```
 
+O aplicativo avisa os usuários pela **última Release**: a tag precisa ser `v` mais a versão
+(`v1.0-build-NNN`) e o arquivo precisa terminar em `_amd64.deb`. Sem a Release, ninguém é avisado.
+
 ## 5. Microsoft 365 / Office
 
 ```sh

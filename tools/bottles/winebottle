@@ -10,7 +10,7 @@
 
 set -uo pipefail
 
-WB_VERSION="1.0-build-026"
+WB_VERSION="1.0-build-027"
 
 # ---------------------------------------------------------------------------
 # Locations
@@ -820,6 +820,23 @@ cmd_doctor() {
     [ $porcelain = 1 ] || echo "$ok passed, $bad warnings"
 }
 
+# Install a downloaded release; the graphical manager runs this through pkexec
+cmd_install_update() {
+    local file="${1:-}" sum="${2:-}" tmp
+    [ "$(id -u)" = 0 ] || die "install-update must run as root"
+    [ -f "$file" ] && [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || die "usage: winebottle install-update FILE SHA256"
+    tmp="$(mktemp -d -p /var/tmp)" || die "cannot create a temporary folder"
+    # shellcheck disable=SC2064
+    trap "rm -rf '$tmp'" EXIT
+    chmod 755 "$tmp"    # apt reads the package as the _apt user
+    # Verify root's own copy: the user can still change the original
+    cp -- "$file" "$tmp/update.deb" || die "cannot copy the package"
+    echo "$sum  $tmp/update.deb" | sha256sum -c --status || die "the package does not match its SHA-256"
+    [ "$(dpkg-deb -f "$tmp/update.deb" Package)" = wine-1.0 ] || die "not a wine-1.0 package"
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 \
+        install -y --no-remove "$tmp/update.deb" || die "apt could not install the package"
+}
+
 cmd_gui() {
     local gui; gui="$(dirname "$wb_self")/winebottle-gui"
     [ -x "$gui" ] || die "graphical manager not found at $gui"
@@ -896,6 +913,7 @@ main() {
         doctor)   cmd_doctor "$@" ;;
         system-font) system_font ;;
         repair-menus) cmd_repair_menus ;;
+        install-update) cmd_install_update "$@" ;;
         gui)      cmd_gui "$@" ;;
         version|--version)
             echo "winebottle $WB_VERSION"

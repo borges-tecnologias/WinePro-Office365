@@ -40,7 +40,8 @@ O histórico por versão está no `CHANGELOG.md`.
 | Arquivo | Papel |
 |---|---|
 | `winebottle` | cria, configura e executa garrafas; `set_theme()`, `apply_preset()`, `bottle_env()`, `cmd_doctor()` |
-| `winebottle-gui` | aplicativo GTK 4 / libadwaita (Python) |
+| `winebottle-gui` | aplicativo GTK 4 / libadwaita (Python); `published_version()` lê a última Release e `install_release()` baixa, confere e chama `pkexec winebottle install-update` |
+| `test-update.py` | testa a atualização, sem rede nem root |
 | `wine-theme-picker.c` | botão de três pontinhos em cada janela, com os temas e a escala; o `winex11` o prende à janela do programa (`X11DRV_DOCK_OVERLAY`); imprime o DPI novo, que o `winebottle` grava no `bottle.conf`; compilado pelo `build-deb.sh` |
 | `build-deb.sh` | instala numa pasta temporária, remove símbolos e gera o `.deb` |
 | `ntsync.conf` | carrega o módulo `ntsync` na inicialização |

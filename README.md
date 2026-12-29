@@ -1,6 +1,6 @@
 # WinePro-Office365
 
-**Wine 1.0 (1.0-build-026)**
+**Wine 1.0 (1.0-build-027)**
 
 Uma distribuição pronta para uso do **Wine 12.0-rc2**, com um gerenciador de
 garrafas (*bottles*) no estilo do CrossOver: cada aplicativo do Windows pode
@@ -60,7 +60,7 @@ menu, backup e diagnóstico do sistema.
 Baixe o `.deb` em [Releases](https://github.com/borges-tecnologias/WinePro-Office365/releases) (Ubuntu 26.04, 64 bits) e instale:
 
 ```sh
-sudo apt install ./wine.1.0-build-026_Office_365_amd64.deb
+sudo apt install ./wine.1.0-build-027_Office_365_amd64.deb
 ```
 
 O pacote instala:
@@ -87,7 +87,11 @@ Abra **Wine 1.0 Garrafas** no menu de aplicativos (ou rode `winebottle-gui`).
   - **Avançado:** registro de depuração, substituição de DLLs e variáveis de ambiente.
   - **Gerenciar:** garrafa padrão, backup, encerrar programas e apagar.
 - **Nova garrafa (Ctrl+N):** escolha o nome, a finalidade (Padrão, Jogos, Escritório ou Legado) e a versão do Windows.
-- **Menu principal:** executar programa (Ctrl+O), restaurar backup, verificação do sistema e sobre.
+- **Menu principal:** executar programa (Ctrl+O), restaurar backup, verificação do sistema, atualizações e sobre.
+- **Atualizações:** ao abrir, o aplicativo consulta a última versão no GitHub e mostra a sua e a publicada.
+  Se houver uma nova, **Atualizar** (na faixa ou no menu) baixa, confere o SHA-256, pede a senha de
+  administrador, instala e reabre o aplicativo. Feche antes os programas do Windows. Quem tem a build 026
+  ou anterior precisa instalar a 027 à mão uma vez.
 
 O aplicativo não guarda estado próprio: toda mudança passa pelo comando
 `winebottle`, então a linha de comando e a interface sempre concordam.

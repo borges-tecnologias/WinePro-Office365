@@ -9,7 +9,7 @@ OUT_DIR="$(readlink -f "${2:?usage: build-deb.sh BUILD_DIR OUTPUT_DIR}")"
 HERE="$(dirname "$(readlink -f "$0")")"
 PREFIX=/opt/wine-1.0
 PKG=wine-1.0
-VERSION=1.0-build-026
+VERSION=1.0-build-027
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
@@ -68,9 +68,9 @@ Version: $VERSION
 Architecture: amd64
 Maintainer: Borges Tecnologias <noreply@localhost>
 Installed-Size: $SIZE
-Depends: libc6, libfreetype6, libfontconfig1, libgnutls30t64 | libgnutls30, libx11-6, libxext6, libxrender1, libxrandr2, libxi6, libxcursor1, libxcomposite1, libxinerama1, libxfixes3, libvulkan1, libgl1, libegl1, libdbus-1-3, libwayland-client0, libxkbcommon0, python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1
-Recommends: libpulse0, libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, gstreamer1.0-plugins-good, libsdl2-2.0-0, libusb-1.0-0, libcups2t64 | libcups2, libgphoto2-6t64 | libgphoto2-6, libsane1, libpcsclite1, libva2, libva-drm2, ocl-icd-libopencl1, libavcodec61 | libavcodec60 | libavcodec-extra, fonts-liberation
-Suggests: winetricks, vulkan-tools
+Depends: libc6, libfreetype6, libfontconfig1, libgnutls30t64 | libgnutls30, libx11-6, libxext6, libxrender1, libxrandr2, libxi6, libxcursor1, libxcomposite1, libxinerama1, libxfixes3, libvulkan1, libgl1, libegl1, libdbus-1-3, libwayland-client0, libxkbcommon0, python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, pkexec | policykit-1, ca-certificates
+Recommends: mesa-vulkan-drivers, vulkan-tools, libpulse0, libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, gstreamer1.0-plugins-good, libsdl2-2.0-0, libusb-1.0-0, libcups2t64 | libcups2, libgphoto2-6t64 | libgphoto2-6, libsane1, libpcsclite1, libva2, libva-drm2, ocl-icd-libopencl1, libavcodec61 | libavcodec60 | libavcodec-extra, fonts-liberation
+Suggests: winetricks
 Section: otherosfs
 Priority: optional
 Homepage: https://www.winehq.org/

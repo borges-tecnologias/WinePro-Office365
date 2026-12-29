@@ -5,6 +5,24 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 ## [Não lançado]
 
+## [1.0-build-027] - 2026-12-29
+
+Baseada no Wine **12.0-rc2** (commit `2ec53b8025b`).
+
+### Adicionado
+
+- **Atualização pelo próprio aplicativo de garrafas.** Ao abrir, ele consulta a última
+  Release no GitHub e mostra a versão instalada e a publicada. Se houver uma nova, o
+  botão **Atualizar** (numa faixa e no menu principal) baixa o `.deb`, confere o
+  SHA-256 calculado pelo GitHub, instala e reabre o aplicativo. O menu também tem
+  **Verificar atualizações**.
+- `tools/bottles/test-update.py`: testa a verificação e o download, sem rede.
+
+### Corrigido
+
+- O pacote recomenda `mesa-vulkan-drivers` e `vulkan-tools`, que o `apt` instala junto.
+  Antes, a verificação do sistema pedia para instalá-los à mão.
+
 ## [1.0-build-026] - 2026-12-28
 
 Baseada no Wine **12.0-rc2** (commit `2ec53b8025b`).
